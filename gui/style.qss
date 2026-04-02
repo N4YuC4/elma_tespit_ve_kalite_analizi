@@ -1,0 +1,144 @@
+/* 
+  Apple Detection & Quality Analysis Premium Dark Theme 
+  Color Palette:
+  - Background: #121212
+  - Surface: #1E1E1E
+  - Primary (Apple Green): #2ECC71
+  - Secondary (Success): #27AE60
+  - Text: #E0E0E0
+  - Border: #333333
+*/
+
+QMainWindow {
+    background-color: #121212;
+}
+
+QWidget {
+    color: #E0E0E0;
+    font-family: 'Segoe UI', 'Roboto', 'Arial', sans-serif;
+}
+
+QFrame#Sidebar {
+    background-color: #1E1E1E;
+    border-right: 1px solid #333333;
+    min-width: 250px;
+}
+
+QFrame#MainArea {
+    background-color: #121212;
+}
+
+QLabel#TitleLabel {
+    font-size: 20px;
+    font-weight: bold;
+    color: #2ECC71;
+    margin-bottom: 20px;
+}
+
+QPushButton {
+    background-color: #2ECC71;
+    color: #000000;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    border: none;
+}
+
+QPushButton:hover {
+    background-color: #27AE60;
+}
+
+QPushButton:pressed {
+    background-color: #1E8449;
+}
+
+QPushButton#SecondaryButton {
+    background-color: #333333;
+    color: #FFFFFF;
+}
+
+QPushButton#SecondaryButton:hover {
+    background-color: #444444;
+}
+
+QLabel#ImagePlaceholder {
+    background-color: #1E1E1E;
+    border: 2px dashed #333333;
+    border-radius: 12px;
+    color: #666666;
+    font-size: 16px;
+}
+
+QGroupBox {
+    border: 1px solid #333333;
+    border-radius: 10px;
+    margin-top: 20px;
+    font-weight: bold;
+    padding-top: 15px;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 5px;
+    color: #2ECC71;
+}
+
+QProgressBar {
+    background-color: #1E1E1E;
+    border: 1px solid #333333;
+    border-radius: 5px;
+    text-align: center;
+    color: white;
+}
+
+QProgressBar::chunk {
+    background-color: #2ECC71;
+    border-radius: 5px;
+}
+
+QStatusBar {
+    background-color: #1E1E1E;
+    color: #888888;
+    border-top: 1px solid #333333;
+}
+
+QFrame#RightPanel {
+    background-color: #1E1E1E;
+    border-left: 1px solid #333333;
+    min-width: 300px;
+}
+
+QLabel#StatsLabel {
+    background-color: #121212;
+    padding: 20px;
+    border-radius: 10px;
+    font-size: 14px;
+    border: 1px solid #333333;
+}
+
+QTextEdit#LogView {
+    background-color: #0F0F0F;
+    color: #888888;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 12px;
+    border: 1px solid #333333;
+    border-radius: 5px;
+}
+
+/* Quality Selection Radio Buttons */
+QRadioButton#radio_high {
+    color: #2ECC71;
+    font-weight: bold;
+}
+
+QRadioButton#radio_mid {
+    color: #F1C40F;
+    font-weight: bold;
+}
+
+QRadioButton#radio_low {
+    color: #E74C3C;
+    font-weight: bold;
+}

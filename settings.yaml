@@ -1,0 +1,8 @@
+analysis:
+  mask_alpha: 0.4
+  model_path: models/best.pt
+  ref_count_per_class: 3
+paths:
+  last_dir: /media/n4yuc4/YEDEK/Belgeler/Projects/elma_tespit_ve_kalite_analizi
+window:
+  geometry: 01d9d0cb000300000000000000000000000005af0000031f0000000000000000000005af0000031f000000000000000007800000000000000000000005af0000031f
