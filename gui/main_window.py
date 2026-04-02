@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 from PyQt6.QtWidgets import QMainWindow, QFileDialog, QStatusBar, QButtonGroup, QTextEdit
 from PyQt6.QtGui import QPixmap, QImage, QIcon
-from PyQt6.QtCore import Qt, QByteArray
+from PyQt6.QtCore import Qt, QByteArray, QTimer
 from PyQt6 import uic
 
 from modules.yolo_predictor import YoloPredictor
@@ -42,6 +42,12 @@ class MainWindow(QMainWindow):
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage("Hazır")
+        
+        # Camera Support
+        self.cap = None
+        self.camera_timer = QTimer()
+        self.camera_timer.timeout.connect(self.update_camera_frame)
+        self._is_toggling_source = False 
 
     def init_ui(self):
         """Load UI from .ui file and connect signals."""
@@ -59,12 +65,20 @@ class MainWindow(QMainWindow):
         self.btn_analyze.clicked.connect(self.run_analysis)
         self.btn_reset.clicked.connect(self.reset_analysis)
         
+        # Connect Source Selection
+        self.radio_source_file.toggled.connect(self.toggle_source_mode)
+        self.radio_source_cam.toggled.connect(self.toggle_source_mode)
+        
         # Set Cross-Platform Qt Standard Icons
         from PyQt6.QtWidgets import QStyle
         self.btn_load.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton))
         self.btn_yolo.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
         self.btn_analyze.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogContentsView))
         self.btn_reset.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
+        
+        # Keep references to standard icons
+        self.icon_open = self.style().standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton)
+        self.icon_cam = self.style().standardIcon(QStyle.StandardPixmap.SP_DialogOkButton)
         
         # Create Button Group for Radio Buttons (if not done in Designer)
         self.class_group = QButtonGroup(self)
@@ -76,7 +90,123 @@ class MainWindow(QMainWindow):
         self.status_bar = self.statusBar()
         self.status_bar.showMessage("Hazır")
 
+    def toggle_source_mode(self, checked=True):
+        """Switch between File and Camera modes. Triggered only when a radio button is CHECKED."""
+        if not checked or self._is_toggling_source:
+             return
+        
+        # Confirmation logic if an analysis is active
+        from PyQt6.QtWidgets import QMessageBox
+        if (self.detections or self.raw_image is not None) and not self.camera_timer.isActive():
+             # We are in captured or analyzed state
+             reply = QMessageBox.question(self, "Kaynak Değiştirme Onayı", 
+                                       "Mevcut analiz verileri ve yakalanan görüntü temizlenecek.\nDevam etmek istiyor musunuz?",
+                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+             
+             if reply == QMessageBox.StandardButton.No:
+                  # Revert the radio button state without triggering this method again
+                  self._is_toggling_source = True
+                  if self.radio_source_cam.isChecked():
+                       self.radio_source_file.setChecked(True)
+                  else:
+                       self.radio_source_cam.setChecked(True)
+                  self._is_toggling_source = False
+                  return
+             else:
+                  # User said Yes, reset first
+                  self.reset_analysis()
+
+        self._is_toggling_source = True
+        
+        try:
+            if self.radio_source_cam.isChecked():
+                # ENTER CAMERA MODE
+                self.btn_load.setText("Görüntü Yakala")
+                self.btn_load.setIcon(self.icon_cam)
+                self.start_camera()
+                self.add_log("Kamera modu aktif.")
+            else:
+                # ENTER FILE MODE
+                self.stop_camera()
+                self.btn_load.setText("Resim Seç")
+                self.btn_load.setIcon(self.icon_open)
+                self.add_log("Dosya modu aktif.")
+                # Clear visual placeholders if needed
+                if not hasattr(self, 'current_image_path') or not self.current_image_path:
+                    self.image_display.setText("Resim Seçmek İçin Butonu Kullanın")
+                    self.image_display.setStyleSheet("border: 2px dashed #333333; background-color: #1E1E1E;")
+        finally:
+            self._is_toggling_source = False
+
+    def start_camera(self):
+        """Open camera and start the timer."""
+        from PyQt6.QtWidgets import QMessageBox
+        if self.cap is None:
+             self.cap = cv2.VideoCapture(0)
+             if not self.cap or not self.cap.isOpened():
+                  self.status_bar.showMessage("Hata: Kamera bulunamadı!")
+                  QMessageBox.critical(self, "Kamera Hatası", "Sistemde aktif bir kamera bulunamadı veya erişim reddedildi.\n\nLütfen bağlantıyı kontrol edin.")
+                  
+                  # Revert to file mode programmatically
+                  self.radio_source_file.setChecked(True)
+                  
+                  self.stop_camera() # Cleanup
+                  return
+        
+        self.camera_timer.start(30) # ~33 FPS
+        self.btn_yolo.setEnabled(False)
+
+    def stop_camera(self):
+        """Stop timer and release camera."""
+        self.camera_timer.stop()
+        if self.cap is not None:
+             self.cap.release()
+             self.cap = None
+
+    def update_camera_frame(self):
+        """Capture frame from camera and show in image_display."""
+        if self.cap is not None and self.cap.isOpened():
+            ret, frame = self.cap.read()
+            if ret:
+                # Mirror for intuitive view
+                frame = cv2.flip(frame, 1)
+                
+                # Convert to RGB for visualization
+                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                h, w, ch = rgb_frame.shape
+                q_img = QImage(rgb_frame.data, w, h, ch * w, QImage.Format.Format_RGB888)
+                pixmap = QPixmap.fromImage(q_img)
+                
+                # Scale properly
+                scaled_pixmap = pixmap.scaled(
+                    self.image_display.size(), 
+                    Qt.AspectRatioMode.KeepAspectRatio, 
+                    Qt.TransformationMode.SmoothTransformation
+                )
+                self.image_display.setPixmap(scaled_pixmap)
+                # Store this as 'raw_image' temporarily so _get_image_render_data works
+                self.raw_image = frame 
+
     def open_image(self):
+        """Handle either file opening or camera frame capture."""
+        if self.radio_source_cam.isChecked():
+            # CAPTURE MODE
+            if self.cap is not None and self.cap.isOpened():
+                self.camera_timer.stop()
+                self.status_bar.showMessage("Görüntü yakalandı. Analiz edebilirsiniz.")
+                self.add_log("Kameradan görüntü yakalandı.")
+                self.btn_yolo.setEnabled(True)
+                # Ensure raw_image is set from the last frame (already done in update_camera_frame)
+                # But let's re-read once to be sure it's the exact capture
+                ret, frame = self.cap.read()
+                if ret:
+                    self.raw_image = cv2.flip(frame, 1) # Keep mirror if that's what was shown
+                
+                # Keep source group enabled, toggle_source_mode will handle confirmation
+                # self.group_source.setEnabled(False) <- Removed for flexibility
+            return
+
+        # FILE MODE (ORIGINAL LOGIC)
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Resim Seç", self.last_dir, "Resim Dosyaları (*.png *.jpg *.jpeg *.bmp)"
         )
@@ -324,6 +454,13 @@ class MainWindow(QMainWindow):
         self.label_stats_content.setText("Sıfırlandı. Bekleniyor...")
         self.add_log("Sistem sıfırlandı.")
         self.status_bar.showMessage("Sıfırlandı.")
+        # Re-enable source group
+        self.group_source.setEnabled(True)
+        # Handle camera reset
+        if self.radio_source_cam.isChecked():
+             self.start_camera()
+             return
+             
         # Re-show the original image if available
         if hasattr(self, 'current_image_path') and self.current_image_path:
              pixmap = QPixmap(self.current_image_path)
@@ -408,7 +545,8 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
 
     def closeEvent(self, event):
-        """Save application state to YAML on close."""
+        """Save application state to YAML and release resources on close."""
+        self.stop_camera()
         geometry_hex = bytes(self.saveGeometry()).hex()
         self.settings_manager.set('window', 'geometry', geometry_hex)
         self.settings_manager.set('paths', 'last_dir', self.last_dir)

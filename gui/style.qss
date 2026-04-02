@@ -142,3 +142,9 @@ QRadioButton#radio_low {
     color: #E74C3C;
     font-weight: bold;
 }
+
+/* Source Selection Radio Buttons */
+QRadioButton#radio_source_file, QRadioButton#radio_source_cam {
+    color: #2ECC71;
+    font-weight: bold;
+}
