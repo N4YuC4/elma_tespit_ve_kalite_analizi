@@ -1,48 +1,68 @@
 /* 
-  Apple Detection & Quality Analysis Premium Dark Theme 
-  Color Palette:
-  - Background: #121212
-  - Surface: #1E1E1E
-  - Primary (Apple Green): #2ECC71
-  - Secondary (Success): #27AE60
-  - Text: #E0E0E0
-  - Border: #333333
+  Apple Detection & Quality Analysis - Final Professional Polish 
 */
 
 QMainWindow {
-    background-color: #121212;
+    background-color: #0B0B0B;
 }
 
 QWidget {
     color: #E0E0E0;
-    font-family: 'Segoe UI', 'Roboto', 'Arial', sans-serif;
+    font-family: 'Inter', 'Segoe UI', 'Roboto', 'Arial', sans-serif;
 }
 
-QFrame#Sidebar {
-    background-color: #1E1E1E;
-    border-right: 1px solid #333333;
-    min-width: 250px;
+/* SIDEBAR STYLING */
+QFrame#sidebar {
+    background-color: #151515;
+    border-right: 1px solid #222222;
 }
 
-QFrame#MainArea {
-    background-color: #121212;
+QScrollArea {
+    background-color: transparent;
+    border: none;
 }
 
-QLabel#TitleLabel {
-    font-size: 20px;
-    font-weight: bold;
+QWidget#scrollAreaWidgetContents {
+    background-color: #151515;
+}
+
+/* Custom ScrollBar Styling */
+QScrollBar:vertical {
+    border: none;
+    background: #151515;
+    width: 8px;
+    margin: 0px 0px 0px 0px;
+}
+QScrollBar::handle:vertical {
+    background: #333333;
+    min-height: 20px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #444444;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+
+QLabel#title_label {
+    font-size: 24px;
+    font-weight: 900;
     color: #2ECC71;
-    margin-bottom: 20px;
+    margin: 10px 0 20px 0;
+    text-transform: uppercase;
+    letter-spacing: 2px;
 }
 
+/* BUTTON STYLING */
 QPushButton {
     background-color: #2ECC71;
-    color: #000000;
+    color: #050505;
     border-radius: 8px;
-    padding: 12px 20px;
-    font-size: 14px;
-    font-weight: 600;
-    border: none;
+    padding: 12px 15px;
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 5px;
 }
 
 QPushButton:hover {
@@ -51,100 +71,127 @@ QPushButton:hover {
 
 QPushButton:pressed {
     background-color: #1E8449;
+    padding-top: 13px; /* Subtle push effect */
 }
 
-QPushButton#SecondaryButton {
-    background-color: #333333;
+QPushButton:disabled {
+    background-color: #242424;
+    color: #444444;
+    border: 1px solid #2A2A2A;
+}
+
+QPushButton#btn_reset {
+    background-color: transparent;
+    border: 1px solid #E74C3C;
+    color: #E74C3C;
+    margin-top: 15px;
+}
+
+QPushButton#btn_reset:hover {
+    background-color: #E74C3C;
     color: #FFFFFF;
 }
 
-QPushButton#SecondaryButton:hover {
-    background-color: #444444;
-}
-
-QLabel#ImagePlaceholder {
-    background-color: #1E1E1E;
-    border: 2px dashed #333333;
-    border-radius: 12px;
-    color: #666666;
-    font-size: 16px;
-}
-
+/* SOURCE & QUALITY GROUPS */
 QGroupBox {
-    border: 1px solid #333333;
+    border: 1px solid #2A2A2A;
     border-radius: 10px;
     margin-top: 20px;
-    font-weight: bold;
-    padding-top: 15px;
+    background-color: #1A1A1A;
+    padding-top: 10px;
 }
 
 QGroupBox::title {
     subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 5px;
-    color: #2ECC71;
+    subcontrol-position: top left;
+    left: 15px;
+    top: 0px;
+    color: #777777;
+    font-weight: 700;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
 }
 
-QProgressBar {
-    background-color: #1E1E1E;
-    border: 1px solid #333333;
-    border-radius: 5px;
-    text-align: center;
-    color: white;
+QRadioButton {
+    padding: 6px 10px;
+    font-size: 13px;
+    min-height: 28px;
 }
 
-QProgressBar::chunk {
-    background-color: #2ECC71;
-    border-radius: 5px;
+QRadioButton::indicator {
+    width: 14px;
+    height: 14px;
 }
 
-QStatusBar {
-    background-color: #1E1E1E;
-    color: #888888;
-    border-top: 1px solid #333333;
+/* Quality Selection Colors */
+QRadioButton#radio_high { color: #27AE60; }
+QRadioButton#radio_mid { color: #F1C40F; }
+QRadioButton#radio_low { color: #E74C3C; }
+
+/* MAIN DISPLAY AREA */
+QFrame#main_area {
+    background-color: #0B0B0B;
 }
 
-QFrame#RightPanel {
-    background-color: #1E1E1E;
-    border-left: 1px solid #333333;
-    min-width: 300px;
-}
-
-QLabel#StatsLabel {
-    background-color: #121212;
-    padding: 20px;
-    border-radius: 10px;
-    font-size: 14px;
-    border: 1px solid #333333;
-}
-
-QTextEdit#LogView {
+QLabel#image_display {
     background-color: #0F0F0F;
-    color: #888888;
-    font-family: 'Consolas', 'Courier New', monospace;
-    font-size: 12px;
-    border: 1px solid #333333;
-    border-radius: 5px;
+    border: 1px solid #1A1A1A;
+    border-radius: 12px;
 }
 
-/* Quality Selection Radio Buttons */
-QRadioButton#radio_high {
-    color: #2ECC71;
-    font-weight: bold;
+/* RIGHT PANEL */
+QFrame#right_panel {
+    background-color: #151515;
+    border-left: 1px solid #222222;
+    padding: 15px;
 }
 
-QRadioButton#radio_mid {
-    color: #F1C40F;
-    font-weight: bold;
+QLabel#right_title {
+    font-size: 18px;
+    font-weight: 800;
+    color: #FFFFFF;
+    margin-bottom: 15px;
 }
 
-QRadioButton#radio_low {
-    color: #E74C3C;
-    font-weight: bold;
+QLabel#label_stats_content {
+    background-color: #0F0F0F;
+    padding: 15px;
+    border-radius: 8px;
+    font-size: 13px;
+    border: 1px solid #222222;
+    line-height: 1.6;
 }
 
-/* Source Selection Radio Buttons */
-QRadioButton#radio_source_file, QRadioButton#radio_source_cam {
-    color: #2ECC71;
-    font-weight: bold;
+QLabel#label_log_header {
+    margin-top: 25px;
+    font-weight: 700;
+    color: #555555;
+    text-transform: uppercase;
+    font-size: 10px;
+    letter-spacing: 1.5px;
+}
+
+QTextEdit#log_view {
+    background-color: #090909;
+    color: #999999;
+    font-family: 'Fira Code', 'Monaco', 'Consolas', monospace;
+    font-size: 11px;
+    border: 1px solid #1A1A1A;
+    border-radius: 6px;
+    padding: 10px;
+}
+
+/* STATUS BAR */
+QStatusBar {
+    background-color: #121212;
+    color: #666666;
+    border-top: 1px solid #1A1A1A;
+    font-size: 11px;
+}
+
+/* SPECIFIC HIGHLIGHTS */
+QLabel#label_ref_status {
+    color: #E67E22;
+    font-weight: 800;
 }

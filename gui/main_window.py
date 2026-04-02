@@ -1,6 +1,7 @@
 import os
 import cv2
 import numpy as np
+import datetime
 from PyQt6.QtWidgets import QMainWindow, QFileDialog, QStatusBar, QButtonGroup, QTextEdit
 from PyQt6.QtGui import QPixmap, QImage, QIcon
 from PyQt6.QtCore import Qt, QByteArray, QTimer
@@ -39,9 +40,6 @@ class MainWindow(QMainWindow):
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
         
         self.init_ui()
-        self.status_bar = QStatusBar()
-        self.setStatusBar(self.status_bar)
-        self.status_bar.showMessage("Hazır")
         
         # Camera Support
         self.cap = None
@@ -53,6 +51,10 @@ class MainWindow(QMainWindow):
         """Load UI from .ui file and connect signals."""
         ui_path = os.path.join(os.path.dirname(__file__), 'main_window.ui')
         uic.loadUi(ui_path, self)
+        
+        # Setup Status Bar
+        self.status_bar = self.statusBar()
+        self.status_bar.showMessage("Hazır")
         
         # 0. Restore Geometry AFTER loadUi
         geometry_hex = self.settings_manager.get('window', 'geometry', '')
@@ -84,11 +86,12 @@ class MainWindow(QMainWindow):
         self.class_group = QButtonGroup(self)
         self.class_group.addButton(self.radio_high, 0)
         self.class_group.addButton(self.radio_mid, 1)
+        self.class_group.addButton(self.radio_high, 0)
+        self.class_group.addButton(self.radio_mid, 1)
         self.class_group.addButton(self.radio_low, 2)
         
-        # Re-apply styles if needed (already handled by setStyleSheet in __init__)
-        self.status_bar = self.statusBar()
-        self.status_bar.showMessage("Hazır")
+        # Apply initial modern state
+        self.reset_analysis()
 
     def toggle_source_mode(self, checked=True):
         """Switch between File and Camera modes. Triggered only when a radio button is CHECKED."""
@@ -177,6 +180,10 @@ class MainWindow(QMainWindow):
                 q_img = QImage(rgb_frame.data, w, h, ch * w, QImage.Format.Format_RGB888)
                 pixmap = QPixmap.fromImage(q_img)
                 
+                # Update status bar info periodically or once? Once is fine for format.
+                if self.camera_timer.isActive():
+                     self.status_bar.showMessage(f"Canlı Kamera: {w}x{h} @ ~30 FPS")
+
                 # Scale properly
                 scaled_pixmap = pixmap.scaled(
                     self.image_display.size(), 
@@ -235,7 +242,7 @@ class MainWindow(QMainWindow):
                 self.image_display.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
                 self.image_display.setScaledContents(False)
                 
-                self.status_bar.showMessage(f"Yüklendi: {os.path.basename(file_path)}")
+                self.status_bar.showMessage(f"Görüntü: {w}x{h} | {os.path.basename(file_path)}")
                 self.add_log(f"Resim yüklendi: {os.path.basename(file_path)}")
                 self.btn_yolo.setEnabled(True)
                 self.image_display.setStyleSheet("border: 1px solid #333333; background-color: #000000;")
@@ -452,8 +459,17 @@ class MainWindow(QMainWindow):
         self.label_mid.setText("Orta Kalite: -")
         self.label_low.setText("Düşük Kalite: -")
         self.label_stats_content.setText("Sıfırlandı. Bekleniyor...")
+        
+        # Reset placeholder with modern style
+        self.image_display.setText("<div style='text-align: center; color: #444444;'>"
+                                  "<div style='font-size: 64px;'>📁</div>"
+                                  "<div style='font-size: 20px; font-weight: bold; margin-top: 10px;'>Görüntü Bekleniyor</div>"
+                                  "<div style='font-size: 14px; margin-top: 5px;'>Analiz için bir resim yükleyin veya kamerayı başlatın</div>"
+                                  "</div>")
+        self.image_display.setStyleSheet("background-color: #121212; border: 2px dashed #262626; border-radius: 20px;")
+        
         self.add_log("Sistem sıfırlandı.")
-        self.status_bar.showMessage("Sıfırlandı.")
+        self.status_bar.showMessage("Hazır (Sıfırlandı)")
         # Re-enable source group
         self.group_source.setEnabled(True)
         # Handle camera reset
@@ -554,9 +570,13 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def add_log(self, message):
-        """Add log entry to both manager and UI."""
-        self.stats_manager.add_log(message)
+        """Add log entry to UI via StatsManager."""
+        # StatsManager adds the [HH:MM:SS] timestamp automatically.
+        # We just need to wrap the message in premium colors here.
+        formatted_message = f"<span style='color: #E0E0E0;'>{message}</span>"
+        self.stats_manager.add_log(formatted_message)
         self.log_view.setHtml(self.stats_manager.get_log_html())
+        
         # Scroll to bottom
         scrollbar = self.log_view.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
