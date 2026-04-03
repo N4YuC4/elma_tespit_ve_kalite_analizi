@@ -43,6 +43,31 @@ class ColorAnalyzer:
             return True
         return False
 
+    def remove_reference(self, class_name, feature):
+        """
+        Remove a reference feature from a specific class (v7.5).
+        """
+        if class_name in self.classes and feature is not None:
+            # Find and remove the feature vector
+            new_list = []
+            removed = False
+            for f in self.classes[class_name]:
+                if not removed and np.allclose(f, feature, atol=1e-5):
+                    removed = True
+                else:
+                    new_list.append(f)
+            
+            self.classes[class_name] = new_list
+            
+            # Recalculate mean or clear if empty
+            if self.classes[class_name]:
+                self.class_means[class_name] = np.mean(self.classes[class_name], axis=0)
+            else:
+                if class_name in self.class_means:
+                    del self.class_means[class_name]
+            return removed
+        return False
+
     def clear_references(self):
         """Reset all references."""
         for key in self.classes:

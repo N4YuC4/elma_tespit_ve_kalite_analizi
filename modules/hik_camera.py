@@ -421,9 +421,14 @@ class HikCamera(CameraBase):
             self._src_buf_size = data_buf_size
             self._frame_info = self.MvCameraControlModule.MV_FRAME_OUT_INFO_EX()
         
+        # 🛡️ SDK Safety Guard: Ensure handle is still valid before calling C functions
+        if not self.handle:
+            return False, None
+
         ret = self.handle.MV_CC_GetOneFrameTimeout(
-            self._src_buf, self._src_buf_size, self._frame_info, 1000)
-        if ret != 0:
+            self._src_buf, self._src_buf_size, self._frame_info, 200) # ⚡ Lower timeout for UI responsiveness
+        
+        if ret != 0 or not self.handle: # Check handle again as it might have closed during timeout
             return False, None
             
         w, h = self._frame_info.nWidth, self._frame_info.nHeight
