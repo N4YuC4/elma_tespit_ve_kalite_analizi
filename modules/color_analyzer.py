@@ -1,96 +1,97 @@
 import cv2
 import numpy as np
+# 🔬 Using the new CIEDE2000 core analysis module (v7.8)
+from modules.color_analyzer_core import extract_color_feature, compute_class_distance
 
 class ColorAnalyzer:
+    """
+    Bridge Wrapper for the CIEDE2000 Color Analysis Core.
+    Maintains compatibility with MainWindow while using advanced algorithms.
+    """
     def __init__(self):
-        # Using descriptive class names as requested
+        # We store features in LAB space now (provided by the new core)
         self.classes = {
-            'Yüksek': [], # References for Yüksek Kalite (Green)
-            'Orta': [],   # References for Orta Kalite (Yellow)
-            'Düşük': []   # References for Düşük Kalite (Red)
+            'Yüksek': [], 
+            'Orta': [],   
+            'Düşük': []   
         }
-        self.class_means = {}
 
     def extract_features(self, image, box):
         """
-        Extract mean HSV features from the bounding box area.
+        Extract mean LAB features using the new CIEDE2000 core logic (v7.8).
         """
-        x1, y1, x2, y2 = map(int, box)
-        # Ensure box is within image boundaries
-        h, w = image.shape[:2]
-        x1, y1 = max(0, x1), max(0, y1)
-        x2, y2 = min(w, x2), min(h, y2)
-        
-        crop = image[y1:y2, x1:x2]
-        if crop.size == 0:
-            return None
+        try:
+            x1, y1, x2, y2 = map(int, box)
+            h, w = image.shape[:2]
+            x1, y1 = max(0, x1), max(0, y1)
+            x2, y2 = min(w, x2), min(h, y2)
             
-        # Convert to HSV for better color analysis
-        hsv_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        
-        # Calculate mean HSV values
-        mean_hsv = cv2.mean(hsv_crop)[:3] # [H, S, V]
-        return mean_hsv
+            roi = image[y1:y2, x1:x2]
+            if roi.size == 0:
+                return None
+                
+            # Bridge to core function: extract_color_feature returns LAB mean
+            return extract_color_feature(roi)
+        except Exception:
+            return None
 
     def add_reference(self, class_name, feature):
         """
-        Add a reference feature to a specific class.
+        Add a LAB reference feature to the global pool.
         """
         if class_name in self.classes and feature is not None:
             self.classes[class_name].append(feature)
-            # Update class mean feature
-            self.class_means[class_name] = np.mean(self.classes[class_name], axis=0)
             return True
         return False
 
     def remove_reference(self, class_name, feature):
         """
-        Remove a reference feature from a specific class (v7.5).
+        Remove a LAB reference feature from the global pool (v7.8).
         """
         if class_name in self.classes and feature is not None:
-            # Find and remove the feature vector
             new_list = []
             removed = False
             for f in self.classes[class_name]:
+                # Using np.allclose for LAB vector comparison
                 if not removed and np.allclose(f, feature, atol=1e-5):
                     removed = True
                 else:
                     new_list.append(f)
-            
             self.classes[class_name] = new_list
-            
-            # Recalculate mean or clear if empty
-            if self.classes[class_name]:
-                self.class_means[class_name] = np.mean(self.classes[class_name], axis=0)
-            else:
-                if class_name in self.class_means:
-                    del self.class_means[class_name]
             return removed
         return False
 
     def clear_references(self):
-        """Reset all references."""
+        """Reset all global references."""
         for key in self.classes:
             self.classes[key] = []
-        self.class_means = {}
 
     def classify(self, feature):
         """
-        Classify a single apple feature based on class means.
+        Classify an apple using CIEDE2000 distance logic (v7.8).
         """
-        if not self.class_means:
+        if not any(self.classes.values()):
             return 'unclassified'
             
-        best_class = 'unclassified'
-        min_dist = float('inf')
+        scores = {}
+        feature_np = np.asarray(feature, dtype=np.float32)
         
-        for class_name, mean_feature in self.class_means.items():
-            # Euclidean distance in HSV space
-            dist = np.linalg.norm(np.array(feature) - np.array(mean_feature))
-            if dist < min_dist:
-                min_dist = dist
-                best_class = class_name
-                
+        for class_name, ref_labs in self.classes.items():
+            if not ref_labs:
+                scores[class_name] = float('inf')
+            else:
+                # Convert list of features to numpy array for core compatibility
+                refs_np = np.asarray(ref_labs, dtype=np.float32)
+                # Bridge to core function: compute_class_distance computes median CIEDE2000 diff
+                score = compute_class_distance(feature_np, refs_np)
+                scores[class_name] = score
+        
+        # Pick the class with minimum CIEDE2000 distance
+        best_class = min(scores, key=scores.get)
+        
+        if scores[best_class] == float('inf'):
+            return 'unclassified'
+            
         return best_class
 
 def get_analyzer():

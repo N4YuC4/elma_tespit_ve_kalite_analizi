@@ -49,7 +49,7 @@ class AnalysisWorker(QThread):
                 
                 if is_apple and not det.get('is_ref', False):
                     feature = self.analyzer.extract_features(self.image, det['box'])
-                    if feature:
+                    if feature is not None:
                         quality = self.analyzer.classify(feature)
                         det['quality'] = quality
             self.finished.emit(self.detections)
@@ -482,6 +482,7 @@ class MainWindow(QMainWindow):
         if "captured_" in source: source = self.image_sessions[next_idx]['raw_image']
         self.yolo_worker = YoloWorker(self.predictor, source)
         self.yolo_worker.finished.connect(self.on_yolo_finished)
+        self.yolo_worker.error.connect(lambda err: self.add_log(f"<span style='color: #E74C3C;'>YOLO Hatası: {err}</span>"))
         self.yolo_worker.start()
 
     def on_yolo_finished(self, image, detections):
@@ -536,6 +537,7 @@ class MainWindow(QMainWindow):
         if not self.detections: QTimer.singleShot(50, self._process_next_batch_analysis); return
         self.analysis_worker = AnalysisWorker(self.analyzer, self.raw_image, self.detections)
         self.analysis_worker.finished.connect(self.on_analysis_finished)
+        self.analysis_worker.error.connect(lambda err: self.add_log(f"<span style='color: #E74C3C;'>Analiz Hatası: {err}</span>"))
         self.analysis_worker.start()
 
     def on_analysis_finished(self, detections):
