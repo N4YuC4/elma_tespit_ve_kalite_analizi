@@ -4,33 +4,55 @@ import numpy as np
 from ultralytics import YOLO
 
 class YoloPredictor:
-    def __init__(self, model_path=None):
+    def __init__(self, model_path=None, use_gpu=False):
         if model_path is None:
             # Default path relative to project root
             model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'models', 'best.pt')
         
         self.model_path = model_path
+        self.use_gpu = use_gpu
         self.model = None
         
         if os.path.exists(self.model_path):
             try:
                 self.model = YOLO(self.model_path)
-                print(f"Model yüklendi: {self.model_path}")
+                print(f"Model yüklendi: {self.model_path} (GPU: {self.use_gpu})")
             except Exception as e:
                 print(f"Model yükleme hatası: {e}")
         else:
             print(f"Hata: Model dosyası bulunamadı: {self.model_path}")
 
-    def detect_apples(self, image_path):
+    def detect_apples(self, image_data):
         """
         Perform inference and return original image + detection results.
-        Only returns 'elma' (class 0) detections.
+        Supports both image paths (string) and numpy arrays (directly from camera).
         """
         if self.model is None:
             return None, []
 
-        image = cv2.imread(image_path)
-        results = self.model(image)
+        # Determine processing device
+        device = 'cuda' if self.use_gpu else 'cpu'
+        
+        # Load image if a path is provided, else use the raw frame
+        if isinstance(image_data, str):
+            image = cv2.imread(image_data)
+        else:
+            image = image_data
+
+        if image is None:
+            return None, []
+
+        try:
+            results = self.model(image, device=device)
+        except Exception as e:
+            if self.use_gpu:
+                print(f"UYARI: GPU hızlandırma başarısız oldu, CPU moduna dönülüyor. Hata: {e}")
+                self.use_gpu = False
+                results = self.model(image, device='cpu')
+            else:
+                print(f"Kritik tahmin hatası: {e}")
+                return image, []
+                
         result = results[0]
         
         detections = []

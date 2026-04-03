@@ -387,7 +387,29 @@
     </item>
    </layout>
   </widget>
+  <widget class="QMenuBar" name="menubar">
+   <property name="geometry">
+    <rect>
+     <x>0</x>
+     <y>0</y>
+     <width>1200</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <widget class="QMenu" name="menuAyarlar">
+    <property name="title">
+     <string>Ayarlar</string>
+    </property>
+    <addaction name="actionKameraAyarlari"/>
+   </widget>
+   <addaction name="menuAyarlar"/>
+  </widget>
   <widget class="QStatusBar" name="status_bar_widget"/>
+  <action name="actionKameraAyarlari">
+   <property name="text">
+    <string>Kamera Ayarları</string>
+   </property>
+  </action>
  </widget>
  <resources/>
  <connections/>

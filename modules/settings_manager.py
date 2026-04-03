@@ -13,7 +13,13 @@ class SettingsManager:
         'analysis': {
             'ref_count_per_class': 3,
             'mask_alpha': 0.4,
-            'model_path': 'models/best.pt'
+            'model_path': 'models/best.pt',
+            'use_gpu': False
+        },
+        'hardware': {
+            'camera_type': 'standard', # 'standard' or 'hikrobot'
+            'sdk_path': '/opt/MVS' if os.name == 'posix' else r'C:\Program Files\MVS',
+            'camera_serial': ''
         }
     }
 

@@ -2,7 +2,7 @@ import os
 import cv2
 import numpy as np
 import datetime
-from PyQt6.QtWidgets import QMainWindow, QFileDialog, QStatusBar, QButtonGroup, QTextEdit
+from PyQt6.QtWidgets import QMainWindow, QFileDialog, QStatusBar, QButtonGroup, QTextEdit, QPushButton
 from PyQt6.QtGui import QPixmap, QImage, QIcon
 from PyQt6.QtCore import Qt, QByteArray, QTimer
 from PyQt6 import uic
@@ -11,6 +11,8 @@ from modules.yolo_predictor import YoloPredictor
 from modules.color_analyzer import ColorAnalyzer
 from modules.stats_manager import StatsManager
 from modules.settings_manager import SettingsManager
+from modules.camera_manager import CameraManager
+from gui.settings_dialog import SettingsDialog
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -28,24 +30,30 @@ class MainWindow(QMainWindow):
             with open(style_path, 'r') as f:
                 self.setStyleSheet(f.read())
         
-        # Initialize YOLO Predictor, Color Analyzer & Stats Manager
+        # Initialize YOLO Predictor, Color Analyzer, Stats Manager & Camera Manager
         model_path = self.settings_manager.get('analysis', 'model_path', 'models/best.pt')
-        self.predictor = YoloPredictor(model_path=model_path)
+        use_gpu = self.settings_manager.get('analysis', 'use_gpu', False)
+        
+        self.predictor = YoloPredictor(model_path=model_path, use_gpu=use_gpu)
         self.analyzer = ColorAnalyzer()
         self.stats_manager = StatsManager()
+        self.camera_manager = CameraManager(self.settings_manager)
         
         # State Management
         self.raw_image = None
         self.detections = []
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
+        self.active_camera = None # Store the current camera instance
+        self._is_toggling_source = False 
         
         self.init_ui()
         
-        # Camera Support
-        self.cap = None
+        # Camera Support (Timer only, camera opened in start_camera)
         self.camera_timer = QTimer()
         self.camera_timer.timeout.connect(self.update_camera_frame)
-        self._is_toggling_source = False 
+        
+        # Model Status Report
+        print(f"Model yüklendi: {model_path} (Hızlandırıcı: {'Aktif' if use_gpu else 'Pasif'})")
 
     def init_ui(self):
         """Load UI from .ui file and connect signals."""
@@ -67,6 +75,16 @@ class MainWindow(QMainWindow):
         self.btn_analyze.clicked.connect(self.run_analysis)
         self.btn_reset.clicked.connect(self.reset_analysis)
         
+        # Connect Menu Actions
+        self.actionKameraAyarlari.triggered.connect(self.open_camera_settings)
+        
+        # 📸 Add Camera Control Button Programmatically (Live adjustments)
+        self.btn_camera_control = QPushButton("📸 Kamera Görüntü Ayarları")
+        self.btn_camera_control.setObjectName("btn_camera_control")
+        self.btn_camera_control.clicked.connect(self.show_camera_control_dialog)
+        self.btn_camera_control.setVisible(False)
+        self.verticalLayout_scroll.insertWidget(self.verticalLayout_scroll.indexOf(self.btn_yolo), self.btn_camera_control)
+        
         # Connect Source Selection
         self.radio_source_file.toggled.connect(self.toggle_source_mode)
         self.radio_source_cam.toggled.connect(self.toggle_source_mode)
@@ -84,8 +102,6 @@ class MainWindow(QMainWindow):
         
         # Create Button Group for Radio Buttons (if not done in Designer)
         self.class_group = QButtonGroup(self)
-        self.class_group.addButton(self.radio_high, 0)
-        self.class_group.addButton(self.radio_mid, 1)
         self.class_group.addButton(self.radio_high, 0)
         self.class_group.addButton(self.radio_mid, 1)
         self.class_group.addButton(self.radio_low, 2)
@@ -127,12 +143,16 @@ class MainWindow(QMainWindow):
                 self.btn_load.setText("Görüntü Yakala")
                 self.btn_load.setIcon(self.icon_cam)
                 self.start_camera()
+                self.btn_camera_control.setVisible(True) # Show settings button
+                self.current_image_path = None
                 self.add_log("Kamera modu aktif.")
             else:
                 # ENTER FILE MODE
                 self.stop_camera()
+                self.btn_camera_control.setVisible(False) # Hide settings button
                 self.btn_load.setText("Resim Seç")
                 self.btn_load.setIcon(self.icon_open)
+                self.current_image_path = None
                 self.add_log("Dosya modu aktif.")
                 # Clear visual placeholders if needed
                 if not hasattr(self, 'current_image_path') or not self.current_image_path:
@@ -141,35 +161,74 @@ class MainWindow(QMainWindow):
         finally:
             self._is_toggling_source = False
 
+    def open_camera_settings(self):
+        """Hardware settings (Serial No, SDK Path)."""
+        dialog = SettingsDialog(self.settings_manager, self)
+        if dialog.exec():
+            # Apply GPU setting to predictor
+            use_gpu = self.settings_manager.get('analysis', 'use_gpu', False)
+            self.predictor.use_gpu = use_gpu
+            self.add_log(f"Donanım hızlandırıcı: {'Aktif' if use_gpu else 'Pasif'}")
+            
+            # 🛡️ Only restart the camera if it was already active or we are in Camera mode
+            # This prevents the camera from "popping up" unexpectedly when only settings were changed.
+            if self.camera_timer.isActive():
+                self.add_log("Kamera ayarları güncellendi, akış yeniden başlatılıyor...")
+                self.start_camera()
+            else:
+                self.add_log("Kamera ayarları güncellendi.")
+
+    def show_camera_control_dialog(self):
+        """Image settings (Exposure, Gain, Auto-Optimize)."""
+        if not self.active_camera:
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "Hata", "Kamera aktif değil!")
+            return
+            
+        # 🧪 Check if the camera is an industrial one (supports our control API)
+        if not hasattr(self.active_camera, 'is_feature_supported'):
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.information(self, "Bilgi", 
+                "Gelişmiş görüntü ayarları (Pozlama, Kazanç, RGB) sadece HikRobot "
+                "endüstriyel kameraları için geçerlidir.\n\nStandart USB/Dahili kameralar "
+                "işletim sistemi tarafından otomatik yönetilir.")
+            return
+
+        from gui.camera_control_dialog import CameraControlDialog
+        dialog = CameraControlDialog(self.active_camera, self)
+        dialog.exec()
+
     def start_camera(self):
         """Open camera and start the timer."""
         from PyQt6.QtWidgets import QMessageBox
-        if self.cap is None:
-             self.cap = cv2.VideoCapture(0)
-             if not self.cap or not self.cap.isOpened():
-                  self.status_bar.showMessage("Hata: Kamera bulunamadı!")
-                  QMessageBox.critical(self, "Kamera Hatası", "Sistemde aktif bir kamera bulunamadı veya erişim reddedildi.\n\nLütfen bağlantıyı kontrol edin.")
-                  
-                  # Revert to file mode programmatically
-                  self.radio_source_file.setChecked(True)
-                  
-                  self.stop_camera() # Cleanup
-                  return
         
-        self.camera_timer.start(30) # ~33 FPS
-        self.btn_yolo.setEnabled(False)
+        # Close previous camera if any
+        self.stop_camera()
+        
+        success, cam = self.camera_manager.open_camera()
+        if success:
+             self.active_camera = cam
+             self.camera_timer.start(30) # ~33 FPS
+             self.btn_yolo.setEnabled(False)
+             cam_type = self.settings_manager.get('hardware', 'camera_type', 'standard').capitalize()
+             self.add_log(f"{cam_type} kamera başlatıldı.")
+        else:
+             self.status_bar.showMessage("Hata: Kamera başlatılamadı!")
+             QMessageBox.critical(self, "Kamera Hatası", 
+                                "Kamera başlatılamadı. Lütfen bağlantıları ve ayarları kontrol edin.\n\n"
+                                "HikRobot kullanıyorsanız SDK yolunun doğru olduğundan emin olun.")
+             self.radio_source_file.setChecked(True)
 
     def stop_camera(self):
         """Stop timer and release camera."""
         self.camera_timer.stop()
-        if self.cap is not None:
-             self.cap.release()
-             self.cap = None
+        self.camera_manager.close_camera()
+        self.active_camera = None
 
     def update_camera_frame(self):
         """Capture frame from camera and show in image_display."""
-        if self.cap is not None and self.cap.isOpened():
-            ret, frame = self.cap.read()
+        if self.active_camera and self.active_camera.is_opened():
+            ret, frame = self.active_camera.get_frame()
             if ret:
                 # Mirror for intuitive view
                 frame = cv2.flip(frame, 1)
@@ -198,14 +257,14 @@ class MainWindow(QMainWindow):
         """Handle either file opening or camera frame capture."""
         if self.radio_source_cam.isChecked():
             # CAPTURE MODE
-            if self.cap is not None and self.cap.isOpened():
+            if self.active_camera and self.active_camera.is_opened():
+                ret, frame = self.active_camera.get_frame()
                 self.camera_timer.stop()
                 self.status_bar.showMessage("Görüntü yakalandı. Analiz edebilirsiniz.")
                 self.add_log("Kameradan görüntü yakalandı.")
                 self.btn_yolo.setEnabled(True)
                 # Ensure raw_image is set from the last frame (already done in update_camera_frame)
                 # But let's re-read once to be sure it's the exact capture
-                ret, frame = self.cap.read()
                 if ret:
                     self.raw_image = cv2.flip(frame, 1) # Keep mirror if that's what was shown
                 
@@ -213,7 +272,6 @@ class MainWindow(QMainWindow):
                 # self.group_source.setEnabled(False) <- Removed for flexibility
             return
 
-        # FILE MODE (ORIGINAL LOGIC)
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Resim Seç", self.last_dir, "Resim Dosyaları (*.png *.jpg *.jpeg *.bmp)"
         )
@@ -221,9 +279,13 @@ class MainWindow(QMainWindow):
         if file_path:
             # Save the directory for next time
             self.last_dir = os.path.dirname(file_path)
+            self.current_image_path = file_path
             
-            # AUTO RESET on new image load
+            # Reset before loading
             self.reset_analysis()
+            
+            # Load with OpenCV for processing
+            self.raw_image = cv2.imread(file_path)
             
             pixmap = QPixmap(file_path)
             if not pixmap.isNull():
@@ -242,7 +304,7 @@ class MainWindow(QMainWindow):
                 self.image_display.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
                 self.image_display.setScaledContents(False)
                 
-                self.status_bar.showMessage(f"Görüntü: {w}x{h} | {os.path.basename(file_path)}")
+                self.status_bar.showMessage(f"Görüntü: {pixmap.width()}x{pixmap.height()} | {os.path.basename(file_path)}")
                 self.add_log(f"Resim yüklendi: {os.path.basename(file_path)}")
                 self.btn_yolo.setEnabled(True)
                 self.image_display.setStyleSheet("border: 1px solid #333333; background-color: #000000;")
@@ -253,13 +315,24 @@ class MainWindow(QMainWindow):
 
     def run_yolo(self):
         """Perform real YOLO detection and show results in Blue."""
-        if not hasattr(self, 'current_image_path'):
+        source = None
+        if self.radio_source_cam.isChecked():
+            source = self.raw_image
+        else:
+            source = self.current_image_path
+            
+        if source is None:
+            self.status_bar.showMessage("Hata: İşlenecek görüntü bulunamadı!")
             return
 
         self.status_bar.showMessage("YOLO tespiti yapılıyor...")
-        self.raw_image, self.detections = self.predictor.detect_apples(self.current_image_path)
+        self.raw_image, self.detections = self.predictor.detect_apples(source)
         
-        # Reset references
+        # Sync GPU setting if fallback occurred
+        if not self.predictor.use_gpu and self.settings_manager.get('analysis', 'use_gpu', False):
+            self.settings_manager.set('analysis', 'use_gpu', False)
+            self.settings_manager.save()
+            self.add_log("UYARI: Donanım hızlandırıcı uyumsuz veya kapalı. Otomatik olarak CPU moduna geçildi.")
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
         self.analyzer.clear_references()
         
