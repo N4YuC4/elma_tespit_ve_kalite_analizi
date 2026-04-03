@@ -14,6 +14,32 @@ from modules.stats_manager import StatsManager
 from modules.settings_manager import SettingsManager
 from modules.camera_manager import CameraManager
 from gui.settings_dialog import SettingsDialog
+from PyQt6.QtWidgets import QDialog, QTextEdit
+
+class LogDialog(QDialog):
+    """
+    Independent pop-up window for system logs (v7.9).
+    """
+    def __init__(self, stats_manager, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Sistem Günlüğü")
+        self.setMinimumSize(700, 500)
+        self.stats_manager = stats_manager
+        layout = QVBoxLayout(self)
+        self.log_view = QTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setStyleSheet("background-color: #0D0D0D; color: #00FF88; font-family: 'Consolas', monospace; font-size: 11pt; border: 1px solid #333;")
+        layout.addWidget(self.log_view)
+        
+        btn_close = QPushButton("Kapat")
+        btn_close.clicked.connect(self.accept)
+        layout.addWidget(btn_close)
+        
+        self.refresh_log()
+
+    def refresh_log(self):
+        self.log_view.setHtml(self.stats_manager.get_log_html())
+        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
 
 class YoloWorker(QThread):
     finished = pyqtSignal(object, list)
@@ -50,8 +76,10 @@ class AnalysisWorker(QThread):
                 if is_apple and not det.get('is_ref', False):
                     feature = self.analyzer.extract_features(self.image, det['box'])
                     if feature is not None:
-                        quality = self.analyzer.classify(feature)
+                        quality, score = self.analyzer.classify(feature)
                         det['quality'] = quality
+                        det['score'] = score
+                        det['feature'] = feature # Store raw LAB [L, a, b] values
             self.finished.emit(self.detections)
         except Exception as e:
             self.error.emit(str(e))
@@ -138,6 +166,10 @@ class MainWindow(QMainWindow):
         ui_path = os.path.join(os.path.dirname(__file__), 'main_window.ui')
         uic.loadUi(ui_path, self)
         
+        # 🍏 Startup UI Shield (v8.4.2)
+        # Force the label to be clean immediately after loading UI to hide the /9 ghost
+        self.label_ref_status.setText("Referanslar: 0 Seçildi")
+        
         self.status_bar = self.statusBar()
         self.status_bar.showMessage("Hazır")
         
@@ -150,7 +182,28 @@ class MainWindow(QMainWindow):
         self.btn_analyze.clicked.connect(self.run_analysis)
         self.btn_reset.clicked.connect(self.reset_analysis)
         
+        # 📜 Log Menu Integration (v7.9)
+        self.actionSistemGunlugu = self.menuAyarlar.addAction("📜 Sistem Günlüğü")
+        self.actionSistemGunlugu.triggered.connect(self.show_log_dialog)
         self.actionKameraAyarlari.triggered.connect(self.open_camera_settings)
+        
+        # 🍏 Advanced Report UI Setup (v8.0.2)
+        # Repositioning and styling for maximum prominence
+        self.right_title.setText("📊 ANALİZ MERKEZİ")
+        self.right_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #3498DB; margin-bottom: 10px;")
+        
+        self.label_log_header.setVisible(False)
+        self.log_view.setVisible(False)
+        
+        # Ensure the report label can expand and use rich text
+        self.label_stats_content.setWordWrap(True)
+        self.label_stats_content.setTextFormat(Qt.TextFormat.RichText)
+        self.label_stats_content.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        
+        # Add a subtle spacer to push things to top if needed
+        self.right_layout.setStretchFactor(self.label_stats_content, 1)
+        self.right_layout.setContentsMargins(15, 25, 15, 15)
+        self.right_layout.setSpacing(20)
         
         self.btn_camera_control = QPushButton("📸 Kamera Görüntü Ayarları")
         self.btn_camera_control.setObjectName("btn_camera_control")
@@ -274,6 +327,10 @@ class MainWindow(QMainWindow):
             return
         from gui.camera_control_dialog import CameraControlDialog
         dialog = CameraControlDialog(self.active_camera, self)
+        dialog.exec()
+
+    def show_log_dialog(self):
+        dialog = LogDialog(self.stats_manager, self)
         dialog.exec()
 
     def start_camera(self):
@@ -454,12 +511,14 @@ class MainWindow(QMainWindow):
         self.update_stats_ui()
 
     def _sync_analyzer_from_session(self):
-        """Sync GLOBAL references to analyzer logic (v7.3)."""
-        self.analyzer.clear_references()
+        """Restore global references to analyzer logic after clear (v8.2.5)."""
+        self.analyzer.clear_all_references()
         for class_name, features in self.selected_refs.items():
-            for feat in features: self.analyzer.add_reference(class_name, feat)
+            for feat in features:
+                self.analyzer.add_reference(class_name, feat)
+        
         total = sum(len(v) for v in self.selected_refs.values())
-        self.label_ref_status.setText(f"Referanslar: {total}/9 Seçildi")
+        self.label_ref_status.setText(f"Referanslar: {total} Seçildi")
         if total > 0: self.add_log(f"Global referanslar ({total}) yüklendi.")
 
     def run_yolo(self):
@@ -507,13 +566,18 @@ class MainWindow(QMainWindow):
             mask = det.get('mask')
             if mask is not None:
                 has_mask = True
-                color = COLOR_MAP['kasa'] if 'kasa' in det.get('name','').lower() else COLOR_MAP.get(det['quality'], COLOR_MAP['unclassified'])
+                # Safe access for visualization (v8.3.1)
+                q = det.get('quality', 'unclassified')
+                is_kasa = 'kasa' in det.get('name', '').lower()
+                color = COLOR_MAP['kasa'] if is_kasa else COLOR_MAP.get(q, COLOR_MAP['unclassified'])
                 cv2.fillPoly(mask_overlay, [mask], color)
         if has_mask: cv2.addWeighted(mask_overlay, 0.4, img_draw, 0.6, 0, img_draw)
 
         for det in self.detections:
             x1, y1, x2, y2 = map(int, det['box'])
-            color = COLOR_MAP['kasa'] if 'kasa' in det.get('name','').lower() else COLOR_MAP.get(det['quality'], COLOR_MAP['unclassified'])
+            q = det.get('quality', 'unclassified')
+            is_kasa = 'kasa' in det.get('name', '').lower()
+            color = COLOR_MAP['kasa'] if is_kasa else COLOR_MAP.get(q, COLOR_MAP['unclassified'])
             cv2.rectangle(img_draw, (x1, y1), (x2, y2), color, 3)
             if det.get('is_ref'): cv2.circle(img_draw, (x1+15, y1+15), 10, color, -1)
 
@@ -544,7 +608,8 @@ class MainWindow(QMainWindow):
         self.detections = detections
         counts = {'Yüksek': 0, 'Orta': 0, 'Düşük': 0}
         for det in self.detections:
-            if det['quality'] in counts: counts[det['quality']] += 1
+            q = det.get('quality', 'unclassified')
+            if q in counts: counts[q] += 1
         if 0 <= self.current_session_index < len(self.image_sessions):
             self.image_sessions[self.current_session_index]['quality_results'] = counts
         self.update_visualization()
@@ -594,25 +659,37 @@ class MainWindow(QMainWindow):
                 break
 
     def reset_analysis(self):
-        self.image_sessions, self.current_session_index, self.detections, self.raw_image = [], -1, [], None
+        """Reset all analysis results and references while keeping loaded images (v8.2.2)."""
+        # 1. Clear Bridge and Global Pool
+        self.analyzer.clear_all_references()
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
-        self.analyzer.clear_references()
-        for w in self._gallery_widgets: w.deleteLater()
-        self._gallery_widgets = []
-        self.gallery_scroll.setVisible(False)
-        self._showing_live = True
-        if not self.radio_source_cam.isChecked():
-            self.image_display.setText("Resim Seçin veya Kamerayı Başlatın")
-            self.image_display.setStyleSheet("background-color: #121212; border: 2px dashed #333;")
-        if self.radio_source_cam.isChecked(): self.start_camera()
-        self.add_log("Sistem Sıfırlandı.")
+        
+        # 2. Iterate through all loaded sessions and strip quality data
+        for session in self.image_sessions:
+            if 'detections' in session:
+                for det in session['detections']:
+                    det['quality'] = 'unclassified' # Set to default instead of popping to avoid KeyError (v8.2.6)
+                    det.pop('score', None)
+                    det.pop('feature', None)
+                    det.pop('is_ref', None)
+            session.pop('quality_results', None)
+            
+        # 3. Update Current Session view
+        if 0 <= self.current_session_index < len(self.image_sessions):
+            self.detections = self.image_sessions[self.current_session_index].get('detections', [])
+        
+        # 4. Refresh UI and Stats
+        self.stats_manager.reset_stats()
+        self.update_stats_ui()
+        self.update_visualization()
+        self.add_log("Tüm analiz verileri ve referanslar sıfırlandı. Resimler korundu.")
 
     def add_reference_to_class(self, det):
         if det.get('is_ref'):
             # TOGGLE OFF: Remove from global pool (v7.5)
-            cls = det['quality']
+            cls = det.get('quality', 'unclassified')
             feature = det.get('feature')
-            if feature is not None:
+            if feature is not None and cls in self.selected_refs:
                 # Remove from local list
                 self.selected_refs[cls] = [f for f in self.selected_refs[cls] if not np.allclose(f, feature, atol=1e-5)]
                 # Remove from analyzer
@@ -623,14 +700,10 @@ class MainWindow(QMainWindow):
                 self.update_after_ref_change()
                 return
 
-        # TOGGLE ON: Add to global pool
+        # TOGGLE ON: Add to global pool (Limit removed in v8.4)
         sel_class = "Yüksek"
         if self.radio_mid.isChecked(): sel_class = "Orta"
         elif self.radio_low.isChecked(): sel_class = "Düşük"
-        
-        if len(self.selected_refs[sel_class]) >= 3:
-            self.status_bar.showMessage(f"{sel_class} için maksimum 3 referans seçilebilir.")
-            return
 
         feature = self.analyzer.extract_features(self.raw_image, det['box'])
         if feature is not None:
@@ -644,7 +717,7 @@ class MainWindow(QMainWindow):
 
     def update_after_ref_change(self):
         total = sum(len(v) for v in self.selected_refs.values())
-        self.label_ref_status.setText(f"Referanslar: {total}/9 Seçildi")
+        self.label_ref_status.setText(f"Referanslar: {total} Seçildi")
         self.btn_analyze.setEnabled(total > 0)
         self.update_visualization()
         self.update_stats_ui()
@@ -661,10 +734,11 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def add_log(self, message):
-        self.stats_manager.add_log(f"<span style='color: #EEE;'>{message}</span>")
-        self.log_view.setHtml(self.stats_manager.get_log_html())
-        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
+        self.stats_manager.add_log(f"<span style='color: #AAA;'>{message}</span>")
+        self.status_bar.showMessage(message, 3000)
 
     def update_stats_ui(self):
-        self.stats_manager.update_detections(self.detections)
-        self.label_stats_content.setText(self.stats_manager.get_stats_report())
+        # Calculate reference counts for the industrial report (v8.5.2)
+        ref_counts = {k: len(v) for k, v in self.selected_refs.items()}
+        self.stats_manager.update_detections(self.detections, ref_counts=ref_counts)
+        self.label_stats_content.setText(self.stats_manager.get_detailed_report_html())

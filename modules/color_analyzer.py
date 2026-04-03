@@ -61,7 +61,7 @@ class ColorAnalyzer:
             return removed
         return False
 
-    def clear_references(self):
+    def clear_all_references(self):
         """Reset all global references."""
         for key in self.classes:
             self.classes[key] = []
@@ -88,11 +88,12 @@ class ColorAnalyzer:
         
         # Pick the class with minimum CIEDE2000 distance
         best_class = min(scores, key=scores.get)
+        best_score = scores[best_class]
         
-        if scores[best_class] == float('inf'):
-            return 'unclassified'
+        if best_score == float('inf'):
+            return 'unclassified', 0.0
             
-        return best_class
+        return best_class, float(best_score)
 
 def get_analyzer():
     return ColorAnalyzer()

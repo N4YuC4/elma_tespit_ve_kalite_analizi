@@ -14,7 +14,6 @@ env/
 
 # Project Specific
 settings.yaml
-test_resim.bmp
 
 # IDEs
 .vscode/

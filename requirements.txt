@@ -4,3 +4,4 @@ opencv-python
 PyYAML
 qt6-applications
 scikit-image
+numpy
