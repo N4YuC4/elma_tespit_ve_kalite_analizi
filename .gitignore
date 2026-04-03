@@ -1,5 +1,27 @@
-.venv
+# Byte-compiled / optimized / DLL files
 __pycache__/
-test_resim.bmp
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+env/
+
+# Project Specific
 settings.yaml
-gui/__pycache__/main_window.cpython-312.pyc
+test_resim.bmp
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
