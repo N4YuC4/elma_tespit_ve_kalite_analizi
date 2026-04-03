@@ -2,3 +2,4 @@
 __pycache__/
 test_resim.bmp
 settings.yaml
+gui/__pycache__/main_window.cpython-312.pyc

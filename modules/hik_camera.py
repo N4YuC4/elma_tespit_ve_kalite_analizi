@@ -26,6 +26,14 @@ class HikCamera(CameraBase):
         self.sw_green_gain = 1.0
         self.sw_blue_gain = 1.0
         self._trigger_auto_wb_countdown = 0 # Count frames for adjustment
+        
+        # Performance: Pre-allocated buffers (initialized on first frame)
+        self._src_buf = None
+        self._dst_buf = None
+        self._frame_info = None
+        self._last_resolution = (0, 0)
+        self._color_lut = None  # Cached LUT for color correction
+        self._lut_gains = (1.0, 1.0, 1.0)  # Cache key for LUT rebuild
 
     def _setup_sdk(self):
         """Locate and import the MVS Python SDK with path fixes for Linux."""
@@ -354,21 +362,18 @@ class HikCamera(CameraBase):
         return True
 
     def _apply_software_auto_wb(self, frame):
-        """Grey World Algorithm with dark-frame rejection."""
-        # Calculate average brightness to ensure we aren't balancing a black screen
-        avg_brightness = np.mean(frame)
-        if avg_brightness < 10: # Image is too dark to balance colors accurately
+        """Grey World Algorithm with dark-frame rejection (optimized)."""
+        # Single vectorized mean across spatial dimensions — 1 pass instead of 4
+        channel_means = frame.mean(axis=(0, 1))  # [B, G, R]
+        avg_b, avg_g, avg_r = channel_means[0], channel_means[1], channel_means[2]
+        
+        # Dark frame rejection
+        if (avg_b + avg_g + avg_r) / 3 < 10:
             return
-            
-        # Calculate average B, G, R
-        avg_b = np.mean(frame[:, :, 0])
-        avg_g = np.mean(frame[:, :, 1])
-        avg_r = np.mean(frame[:, :, 2])
         
         # Avoid division by zero
         if avg_b < 1: avg_b = 1
         if avg_r < 1: avg_r = 1
-        if avg_g < 1: avg_g = 1
         
         # Balance relative to Green
         target_r = avg_g / avg_r
@@ -388,65 +393,78 @@ class HikCamera(CameraBase):
             self.save_settings()
             print(f"DEBUG: Renk Dengelendi - R: {self.sw_red_gain:.2f}, B: {self.sw_blue_gain:.2f}")
 
+    def _build_color_lut(self):
+        """Build a 256-entry Look-Up Table for fast per-channel color correction.
+        This is O(256*3) instead of O(width*height*3) — massive speedup."""
+        gains = (self.sw_blue_gain, self.sw_green_gain, self.sw_red_gain)
+        if self._color_lut is not None and self._lut_gains == gains:
+            return  # LUT is still valid, skip rebuild
+        
+        lut = np.zeros((256, 1, 3), dtype=np.uint8)
+        for i in range(256):
+            lut[i, 0, 0] = min(255, int(i * self.sw_blue_gain))   # B
+            lut[i, 0, 1] = min(255, int(i * self.sw_green_gain))  # G
+            lut[i, 0, 2] = min(255, int(i * self.sw_red_gain))    # R
+        self._color_lut = lut
+        self._lut_gains = gains
+
     def get_frame(self):
-        """Read a frame and convert to BGR using SDK's internal conversion engine."""
+        """Read a frame and convert to BGR using SDK's internal conversion engine.
+        Optimized: pre-allocated buffers + LUT-based color correction."""
         if not self.is_opened():
             return False, None
-            
-        # Define source buffer
-        data_buf_size = 20 * 1024 * 1024 # 20MB Max
-        pData = (ctypes.c_ubyte * data_buf_size)()
-        stFrameInfo = self.MvCameraControlModule.MV_FRAME_OUT_INFO_EX()
         
-        ret = self.handle.MV_CC_GetOneFrameTimeout(pData, data_buf_size, stFrameInfo, 1000)
-        if ret == 0:
-            w, h = stFrameInfo.nWidth, stFrameInfo.nHeight
+        # Lazy-init source buffer and frame info (once, reused every frame)
+        if self._src_buf is None:
+            data_buf_size = 20 * 1024 * 1024  # 20MB Max
+            self._src_buf = (ctypes.c_ubyte * data_buf_size)()
+            self._src_buf_size = data_buf_size
+            self._frame_info = self.MvCameraControlModule.MV_FRAME_OUT_INFO_EX()
+        
+        ret = self.handle.MV_CC_GetOneFrameTimeout(
+            self._src_buf, self._src_buf_size, self._frame_info, 1000)
+        if ret != 0:
+            return False, None
             
-            # Destination Format: PixelType_Gvsp_BGR8_Packed (standard OpenCV BGR)
-            enDstPixelType = 0x02180015
-            
-            # Calculate destination buffer size (3 bytes per pixel for BGR)
+        w, h = self._frame_info.nWidth, self._frame_info.nHeight
+        
+        # Lazy-init destination buffer (rebuild only if resolution changes)
+        if self._last_resolution != (w, h):
             nDstBufferSize = w * h * 3
-            pDstBuffer = (ctypes.c_ubyte * nDstBufferSize)()
-            
-            # Setup conversion parameter
-            stConvertParam = self.MvCameraControlModule.MV_CC_PIXEL_CONVERT_PARAM()
-            stConvertParam.nWidth = w
-            stConvertParam.nHeight = h
-            stConvertParam.pSrcData = pData
-            stConvertParam.nSrcDataLen = stFrameInfo.nFrameLen
-            stConvertParam.enSrcPixelType = stFrameInfo.enPixelType
-            stConvertParam.enDstPixelType = enDstPixelType
-            stConvertParam.pDstBuffer = pDstBuffer
-            stConvertParam.nDstLen = nDstBufferSize
-            stConvertParam.nDstBufferSize = nDstBufferSize
-            
-            # Perform conversion in SDK's C memory
-            ret_conv = self.handle.MV_CC_ConvertPixelType(stConvertParam)
-            if ret_conv == 0:
-                frame_data = np.frombuffer(pDstBuffer, count=nDstBufferSize, dtype=np.uint8)
-                frame = frame_data.reshape((h, w, 3))
-                
-                # 🛠️ SOFTWARE AUTO WB TRIGGER (Countdown mode)
-                if self._trigger_auto_wb_countdown > 0:
-                    self._apply_software_auto_wb(frame)
-                    self._trigger_auto_wb_countdown -= 1
-
-                # 🛠️ SOFTWARE COLOR CORRECTION (Guaranteed fix for greenish tint)
-                if self.sw_red_gain != 1.0 or self.sw_blue_gain != 1.0 or self.sw_green_gain != 1.0:
-                    # BGR order in frame
-                    # Normalize gains (relative to green if needed, but here absolute is fine)
-                    f_frame = frame.astype(np.float32)
-                    f_frame[:, :, 0] *= self.sw_blue_gain   # B
-                    f_frame[:, :, 1] *= self.sw_green_gain  # G
-                    f_frame[:, :, 2] *= self.sw_red_gain    # R
-                    frame = np.clip(f_frame, 0, 255).astype(np.uint8)
-                
-                return True, frame
-            else:
-                return False, None
+            self._dst_buf = (ctypes.c_ubyte * nDstBufferSize)()
+            self._dst_buf_size = nDstBufferSize
+            self._last_resolution = (w, h)
         
-        return False, None
+        # Setup conversion parameter
+        stConvertParam = self.MvCameraControlModule.MV_CC_PIXEL_CONVERT_PARAM()
+        stConvertParam.nWidth = w
+        stConvertParam.nHeight = h
+        stConvertParam.pSrcData = self._src_buf
+        stConvertParam.nSrcDataLen = self._frame_info.nFrameLen
+        stConvertParam.enSrcPixelType = self._frame_info.enPixelType
+        stConvertParam.enDstPixelType = 0x02180015  # BGR8_Packed
+        stConvertParam.pDstBuffer = self._dst_buf
+        stConvertParam.nDstLen = self._dst_buf_size
+        stConvertParam.nDstBufferSize = self._dst_buf_size
+        
+        ret_conv = self.handle.MV_CC_ConvertPixelType(stConvertParam)
+        if ret_conv != 0:
+            return False, None
+            
+        frame_data = np.frombuffer(self._dst_buf, count=self._dst_buf_size, dtype=np.uint8)
+        frame = frame_data.reshape((h, w, 3))
+        
+        # 🛠️ SOFTWARE AUTO WB TRIGGER (Countdown mode)
+        if self._trigger_auto_wb_countdown > 0:
+            self._apply_software_auto_wb(frame)
+            self._trigger_auto_wb_countdown -= 1
+
+        # 🛠️ SOFTWARE COLOR CORRECTION via cached LUT (ultra-fast)
+        if self.sw_red_gain != 1.0 or self.sw_blue_gain != 1.0 or self.sw_green_gain != 1.0:
+            self._build_color_lut()
+            frame = cv2.LUT(frame, self._color_lut)
+        
+        return True, frame
 
     def is_opened(self):
         """Check status."""

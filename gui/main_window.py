@@ -2,9 +2,11 @@ import os
 import cv2
 import numpy as np
 import datetime
-from PyQt6.QtWidgets import QMainWindow, QFileDialog, QStatusBar, QButtonGroup, QTextEdit, QPushButton
+from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
+                             QLabel, QPushButton, QFileDialog, QRadioButton, 
+                             QButtonGroup, QGroupBox, QComboBox, QFrame, QScrollArea, QStatusBar, QMessageBox, QSizePolicy)
 from PyQt6.QtGui import QPixmap, QImage, QIcon
-from PyQt6.QtCore import Qt, QByteArray, QTimer
+from PyQt6.QtCore import Qt, QByteArray, QTimer, pyqtSignal, QThread
 from PyQt6 import uic
 
 from modules.yolo_predictor import YoloPredictor
@@ -13,6 +15,73 @@ from modules.stats_manager import StatsManager
 from modules.settings_manager import SettingsManager
 from modules.camera_manager import CameraManager
 from gui.settings_dialog import SettingsDialog
+
+class YoloWorker(QThread):
+    finished = pyqtSignal(object, list)
+    error = pyqtSignal(str)
+
+    def __init__(self, predictor, source):
+        super().__init__()
+        self.predictor = predictor
+        self.source = source
+
+    def run(self):
+        try:
+            image, detections = self.predictor.detect_apples(self.source)
+            self.finished.emit(image, detections)
+        except Exception as e:
+            self.error.emit(str(e))
+
+class AnalysisWorker(QThread):
+    finished = pyqtSignal(list)
+    error = pyqtSignal(str)
+
+    def __init__(self, analyzer, image, detections):
+        super().__init__()
+        self.analyzer = analyzer
+        self.image = image
+        self.detections = detections
+
+    def run(self):
+        try:
+            for det in self.detections:
+                cls_name = det.get('name', '').lower()
+                is_apple = any(kw in cls_name for kw in ['elma', 'apple'])
+                
+                if is_apple and not det.get('is_ref', False):
+                    feature = self.analyzer.extract_features(self.image, det['box'])
+                    if feature:
+                        quality = self.analyzer.classify(feature)
+                        det['quality'] = quality
+            self.finished.emit(self.detections)
+        except Exception as e:
+            self.error.emit(str(e))
+
+class CameraWorker(QThread):
+    frame_ready = pyqtSignal(np.ndarray)
+    error = pyqtSignal(str)
+
+    def __init__(self, camera):
+        super().__init__()
+        self.camera = camera
+        self.running = False
+
+    def run(self):
+        self.running = True
+        while self.running:
+            if self.camera and self.camera.is_opened():
+                ret, frame = self.camera.get_frame()
+                if ret:
+                    self.frame_ready.emit(frame)
+                else:
+                    # Small sleep to prevent tight loop on failure
+                    self.msleep(10)
+            else:
+                self.msleep(100)
+                
+    def stop(self):
+        self.running = False
+        self.wait()
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -45,12 +114,9 @@ class MainWindow(QMainWindow):
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
         self.active_camera = None # Store the current camera instance
         self._is_toggling_source = False 
+        self.camera_worker = None # Worker thread for background capture
         
         self.init_ui()
-        
-        # Camera Support (Timer only, camera opened in start_camera)
-        self.camera_timer = QTimer()
-        self.camera_timer.timeout.connect(self.update_camera_frame)
         
         # Model Status Report
         print(f"Model yüklendi: {model_path} (Hızlandırıcı: {'Aktif' if use_gpu else 'Pasif'})")
@@ -116,10 +182,11 @@ class MainWindow(QMainWindow):
         
         # Confirmation logic if an analysis is active
         from PyQt6.QtWidgets import QMessageBox
-        if (self.detections or self.raw_image is not None) and not self.camera_timer.isActive():
+        is_cam_active = hasattr(self, 'camera_worker') and self.camera_worker and self.camera_worker.isRunning()
+        if (self.detections or self.raw_image is not None) and not is_cam_active:
              # We are in captured or analyzed state
              reply = QMessageBox.question(self, "Kaynak Değiştirme Onayı", 
-                                       "Mevcut analiz verileri ve yakalanan görüntü temizlenecek.\nDevam etmek istiyor musunuz?",
+                                       "Mevcut analiz verileri ve yakalanan görüntü temizlendikten sonra devam edilecek.\nDevam etmek istiyor musunuz?",
                                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
              
              if reply == QMessageBox.StandardButton.No:
@@ -172,7 +239,7 @@ class MainWindow(QMainWindow):
             
             # 🛡️ Only restart the camera if it was already active or we are in Camera mode
             # This prevents the camera from "popping up" unexpectedly when only settings were changed.
-            if self.camera_timer.isActive():
+            if hasattr(self, 'camera_worker') and self.camera_worker and self.camera_worker.isRunning():
                 self.add_log("Kamera ayarları güncellendi, akış yeniden başlatılıyor...")
                 self.start_camera()
             else:
@@ -199,7 +266,7 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def start_camera(self):
-        """Open camera and start the timer."""
+        """Open camera and start the background capture thread."""
         from PyQt6.QtWidgets import QMessageBox
         
         # Close previous camera if any
@@ -208,10 +275,15 @@ class MainWindow(QMainWindow):
         success, cam = self.camera_manager.open_camera()
         if success:
              self.active_camera = cam
-             self.camera_timer.start(30) # ~33 FPS
+             # Initialize and start the background thread
+             self.camera_worker = CameraWorker(cam)
+             self.camera_worker.frame_ready.connect(self.update_camera_display)
+             self.camera_worker.error.connect(lambda err: self.add_log(f"Kamera Hatası: {err}"))
+             self.camera_worker.start()
+             
              self.btn_yolo.setEnabled(False)
              cam_type = self.settings_manager.get('hardware', 'camera_type', 'standard').capitalize()
-             self.add_log(f"{cam_type} kamera başlatıldı.")
+             self.add_log(f"{cam_type} kamera başlatıldı (Asenkron).")
         else:
              self.status_bar.showMessage("Hata: Kamera başlatılamadı!")
              QMessageBox.critical(self, "Kamera Hatası", 
@@ -220,56 +292,48 @@ class MainWindow(QMainWindow):
              self.radio_source_file.setChecked(True)
 
     def stop_camera(self):
-        """Stop timer and release camera."""
-        self.camera_timer.stop()
+        """Stop background thread and release camera."""
+        if hasattr(self, 'camera_worker') and self.camera_worker:
+            self.camera_worker.stop()
+            self.camera_worker = None
+            
         self.camera_manager.close_camera()
         self.active_camera = None
 
-    def update_camera_frame(self):
-        """Capture frame from camera and show in image_display."""
-        if self.active_camera and self.active_camera.is_opened():
-            ret, frame = self.active_camera.get_frame()
-            if ret:
-                # Mirror for intuitive view
-                frame = cv2.flip(frame, 1)
-                
-                # Convert to RGB for visualization
-                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                h, w, ch = rgb_frame.shape
-                q_img = QImage(rgb_frame.data, w, h, ch * w, QImage.Format.Format_RGB888)
-                pixmap = QPixmap.fromImage(q_img)
-                
-                # Update status bar info periodically or once? Once is fine for format.
-                if self.camera_timer.isActive():
-                     self.status_bar.showMessage(f"Canlı Kamera: {w}x{h} @ ~30 FPS")
+    def update_camera_display(self, frame):
+        """Show frame from background thread in image_display (optimized)."""
+        # Mirror for intuitive view
+        frame = cv2.flip(frame, 1)
+        
+        h, w, ch = frame.shape
+        bytes_per_line = ch * w
+        
+        # Use BGR format directly — avoids expensive cvtColor on every frame
+        # Convert BGR→RGB via QImage channel swap (GPU-accelerated on Qt6)
+        q_img = QImage(frame.data, w, h, bytes_per_line, QImage.Format.Format_BGR888)
+        pixmap = QPixmap.fromImage(q_img)
 
-                # Scale properly
-                scaled_pixmap = pixmap.scaled(
-                    self.image_display.size(), 
-                    Qt.AspectRatioMode.KeepAspectRatio, 
-                    Qt.TransformationMode.SmoothTransformation
-                )
-                self.image_display.setPixmap(scaled_pixmap)
-                # Store this as 'raw_image' temporarily so _get_image_render_data works
-                self.raw_image = frame 
+        # Scale properly (FastTransformation for live feed)
+        scaled_pixmap = pixmap.scaled(
+            self.image_display.size(), 
+            Qt.AspectRatioMode.KeepAspectRatio, 
+            Qt.TransformationMode.FastTransformation
+        )
+        self.image_display.setPixmap(scaled_pixmap)
+        # Store this as 'raw_image' temporarily so _get_image_render_data works
+        self.raw_image = frame 
 
     def open_image(self):
         """Handle either file opening or camera frame capture."""
         if self.radio_source_cam.isChecked():
-            # CAPTURE MODE
-            if self.active_camera and self.active_camera.is_opened():
-                ret, frame = self.active_camera.get_frame()
-                self.camera_timer.stop()
+            # CAPTURE MODE - Use the latest frame from background thread
+            if self.raw_image is not None:
+                self.stop_camera() # Stop the background capture
                 self.status_bar.showMessage("Görüntü yakalandı. Analiz edebilirsiniz.")
-                self.add_log("Kameradan görüntü yakalandı.")
+                self.add_log("Kameradan görüntüler yakalandı (Anlık).")
                 self.btn_yolo.setEnabled(True)
-                # Ensure raw_image is set from the last frame (already done in update_camera_frame)
-                # But let's re-read once to be sure it's the exact capture
-                if ret:
-                    self.raw_image = cv2.flip(frame, 1) # Keep mirror if that's what was shown
-                
-                # Keep source group enabled, toggle_source_mode will handle confirmation
-                # self.group_source.setEnabled(False) <- Removed for flexibility
+            else:
+                 self.status_bar.showMessage("Hata: Henüz kamera görüntüsü alınamadı!")
             return
 
         file_path, _ = QFileDialog.getOpenFileName(
@@ -314,7 +378,7 @@ class MainWindow(QMainWindow):
                 self.status_bar.showMessage("Hata: Resim yüklenemedi.")
 
     def run_yolo(self):
-        """Perform real YOLO detection and show results in Blue."""
+        """Perform YOLO detection in a background thread."""
         source = None
         if self.radio_source_cam.isChecked():
             source = self.raw_image
@@ -325,18 +389,31 @@ class MainWindow(QMainWindow):
             self.status_bar.showMessage("Hata: İşlenecek görüntü bulunamadı!")
             return
 
-        self.status_bar.showMessage("YOLO tespiti yapılıyor...")
-        self.raw_image, self.detections = self.predictor.detect_apples(source)
+        self.status_bar.showMessage("YOLO tespiti yapılıyor (arka planda)...")
+        self.btn_yolo.setEnabled(False)
+        self.btn_analyze.setEnabled(False)
+        self.ref_group.setEnabled(False)
+
+        # Create and start worker
+        self.yolo_worker = YoloWorker(self.predictor, source)
+        self.yolo_worker.finished.connect(self.on_yolo_finished)
+        self.yolo_worker.error.connect(lambda err: self.add_log(f"YOLO Hatası: {err}"))
+        self.yolo_worker.start()
+
+    def on_yolo_finished(self, image, detections):
+        """Handle YOLO results from thread."""
+        self.raw_image = image
+        self.detections = detections
         
-        # Sync GPU setting if fallback occurred
+        # Sync GPU setting
         if not self.predictor.use_gpu and self.settings_manager.get('analysis', 'use_gpu', False):
             self.settings_manager.set('analysis', 'use_gpu', False)
             self.settings_manager.save()
-            self.add_log("UYARI: Donanım hızlandırıcı uyumsuz veya kapalı. Otomatik olarak CPU moduna geçildi.")
+            self.add_log("UYARI: Donanım hızlandırıcı uyumsuz veya kapalı. CPU modunda çalışılıyor.")
+
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
         self.analyzer.clear_references()
         
-        # Initial visualization: All set to 'unclassified' (Blue)
         for det in self.detections:
             det['quality'] = 'unclassified'
             
@@ -347,93 +424,97 @@ class MainWindow(QMainWindow):
         
         self.status_bar.showMessage(f"Arama Tamam: {apple_count} elma, {crate_count} kasa bulundu.")
         self.add_log(f"YOLO Tespiti: {apple_count} elma, {crate_count} kasa bulundu.")
+        
+        self.btn_yolo.setEnabled(True)
         self.ref_group.setEnabled(True)
-        self.btn_analyze.setEnabled(False)
         self.update_stats_ui()
 
     def update_visualization(self):
+        """Optimized visualization with pre-defined colors and efficient blending."""
         if self.raw_image is None:
             return
 
-        img_copy = self.raw_image.copy()
+        img_draw = self.raw_image.copy()
+        
+        # Pre-defined Color Map to avoid lookups in loop
+        COLOR_MAP = {
+            'unclassified': (219, 152, 52), # Blue
+            'Yüksek': (113, 204, 46),       # Green
+            'Orta': (15, 196, 241),         # Yellow
+            'Düşük': (60, 76, 231),          # Red
+            'kasa': (166, 165, 149)         # Grey
+        }
         
         # 1. SEGMENTATION MASKS (POLYGONS)
-        # Separate mask layer
-        mask_overlay = img_copy.copy()
+        mask_overlay = img_draw.copy()
+        has_masks = False
         
         for det in self.detections:
             mask = det.get('mask')
             if mask is not None:
-                cls_name = det.get('name', 'elma')
+                has_masks = True
+                cls_name = det.get('name', 'elma').lower()
                 if 'kasa' in cls_name or 'crate' in cls_name:
-                    color = (166, 165, 149) # Grey
+                    color = COLOR_MAP['kasa']
                 else:
-                    color_map = {
-                        'unclassified': (219, 152, 52), # Blue
-                        'Yüksek': (113, 204, 46),       # Green
-                        'Orta': (15, 196, 241),         # Yellow
-                        'Düşük': (60, 76, 231)          # Red
-                    }
-                    color = color_map.get(det['quality'], (219, 152, 52))
+                    color = COLOR_MAP.get(det['quality'], COLOR_MAP['unclassified'])
                 
-                cv2.fillPoly(mask_overlay, [mask.astype(np.int32)], color)
+                cv2.fillPoly(mask_overlay, [mask], color)
         
-        # Blend the overlay with the original image
-        alpha = 0.4
-        cv2.addWeighted(mask_overlay, alpha, img_copy, 1 - alpha, 0, img_copy)
+        # Blend the overlay ONLY if masks were drawn
+        if has_masks:
+            alpha = 0.4
+            cv2.addWeighted(mask_overlay, alpha, img_draw, 1 - alpha, 0, img_draw)
 
-        # 2. Second Pass: Draw ALL Boxes and Indicators (on top of masks)
+        # 2. BOXES AND INDICATORS
         for det in self.detections:
             x1, y1, x2, y2 = map(int, det['box'])
-            cls_name = det.get('name', 'elma')
+            cls_name = det.get('name', 'elma').lower()
             
             if 'kasa' in cls_name or 'crate' in cls_name:
-                color = (166, 165, 149)
+                color = COLOR_MAP['kasa']
             else:
-                color_map = {
-                    'unclassified': (219, 152, 52),
-                    'Yüksek': (113, 204, 46),
-                    'Orta': (15, 196, 241),
-                    'Düşük': (60, 76, 231)
-                }
-                color = color_map.get(det['quality'], (219, 152, 52))
+                color = COLOR_MAP.get(det['quality'], COLOR_MAP['unclassified'])
             
             # Draw box
-            cv2.rectangle(img_copy, (x1, y1), (x2, y2), color, 3)
-            # Add a small dot if it's a reference
-            if 'is_ref' in det and det['is_ref']:
-                 cv2.circle(img_copy, (x1+15, y1+15), 10, color, -1)
+            cv2.rectangle(img_draw, (x1, y1), (x2, y2), color, 3)
+            # Add reference indicator
+            if det.get('is_ref', False):
+                 cv2.circle(img_draw, (x1+15, y1+15), 10, color, -1)
 
-        # Convert to RGB for Qt
-        img_copy = cv2.cvtColor(img_copy, cv2.COLOR_BGR2RGB)
-        
-        # Update Display
-        h, w, ch = img_copy.shape
-        q_img = QImage(img_copy.data, w, h, ch * w, QImage.Format.Format_RGB888)
+        # Final Display Update
+        img_draw = cv2.cvtColor(img_draw, cv2.COLOR_BGR2RGB)
+        h, w, ch = img_draw.shape
+        q_img = QImage(img_draw.data, w, h, ch * w, QImage.Format.Format_RGB888)
         pixmap = QPixmap.fromImage(q_img)
-        scaled_pixmap = pixmap.scaled(self.image_display.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        
+        scaled_pixmap = pixmap.scaled(
+            self.image_display.size(), 
+            Qt.AspectRatioMode.KeepAspectRatio, 
+            Qt.TransformationMode.SmoothTransformation # High quality for final static results
+        )
         self.image_display.setPixmap(scaled_pixmap)
 
     def run_analysis(self):
-        """Classify remaining apples based on extracted color features."""
-        self.status_bar.showMessage("Renk analizi yapılıyor...")
+        """Perform Color Analysis in a background thread."""
+        self.status_bar.showMessage("Renk analizi yapılıyor (arka planda)...")
+        self.btn_analyze.setEnabled(False)
+        self.ref_group.setEnabled(False)
         
-        for det in self.detections:
-            # ONLY classify apples that are not references
-            cls_name = det.get('name', '').lower()
-            is_apple = any(kw in cls_name for kw in ['elma', 'apple'])
-            
-            if is_apple and not det.get('is_ref', False):
-                feature = self.analyzer.extract_features(self.raw_image, det['box'])
-                if feature:
-                    quality = self.analyzer.classify(feature)
-                    det['quality'] = quality
-        
+        self.analysis_worker = AnalysisWorker(self.analyzer, self.raw_image, self.detections)
+        self.analysis_worker.finished.connect(self.on_analysis_finished)
+        self.analysis_worker.error.connect(lambda err: self.add_log(f"Analiz Hatası: {err}"))
+        self.analysis_worker.start()
+
+    def on_analysis_finished(self, detections):
+        """Handle analysis results from thread."""
+        self.detections = detections
         self.update_visualization()
         self.update_counts()
         self.add_log("Renk Analizi tamamlandı.")
         self.status_bar.showMessage("Analiz Tamamlandı.")
         self.update_stats_ui()
+        self.ref_group.setEnabled(True)
 
     def update_counts(self):
         """Update results in the sidebar."""
@@ -634,12 +715,29 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
 
     def closeEvent(self, event):
-        """Save application state to YAML and release resources on close."""
-        self.stop_camera()
+        """Safely stop all threads and release resources on exit."""
+        # 1. Stop Camera
+        if hasattr(self, 'camera_worker') and self.camera_worker:
+            self.add_log("Kamera kapatılıyor...")
+            self.camera_worker.stop()
+            self.camera_worker = None
+        self.camera_manager.close_camera()
+        
+        # 2. Stop Background Workers (YOLO and Analysis)
+        if hasattr(self, 'yolo_worker') and self.yolo_worker and self.yolo_worker.isRunning():
+            self.add_log("YOLO tespiti bekleniyor...")
+            self.yolo_worker.wait()
+            
+        if hasattr(self, 'analysis_worker') and self.analysis_worker and self.analysis_worker.isRunning():
+            self.add_log("Analiz bekleniyor...")
+            self.analysis_worker.wait()
+
+        # 3. Save Window State
         geometry_hex = bytes(self.saveGeometry()).hex()
         self.settings_manager.set('window', 'geometry', geometry_hex)
         self.settings_manager.set('paths', 'last_dir', self.last_dir)
         self.settings_manager.save()
+        
         super().closeEvent(event)
 
     def add_log(self, message):
