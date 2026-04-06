@@ -231,12 +231,12 @@ class MainWindow(QMainWindow):
         
         # ⚙️ Convert btn_load to Hybrid Loader (v7.7)
         from PyQt6.QtWidgets import QMenu
-        load_menu = QMenu(self)
-        action_files = load_menu.addAction("📁 Dosya(ları) Ekle")
-        action_folder = load_menu.addAction("📂 Klasör Ekle")
+        self.load_menu = QMenu(self)
+        action_files = self.load_menu.addAction("📁 Dosya(ları) Ekle")
+        action_folder = self.load_menu.addAction("📂 Klasör Ekle")
         action_files.triggered.connect(self._open_files_dialog)
         action_folder.triggered.connect(self._open_folder_dialog)
-        self.btn_load.setMenu(load_menu)
+        self.btn_load.setMenu(self.load_menu)
         self.btn_load.setStyleSheet("QPushButton::menu-indicator { image: none; }") # Clean premium look
         
         from PyQt6.QtWidgets import QStyle
@@ -291,6 +291,7 @@ class MainWindow(QMainWindow):
             if self.radio_source_cam.isChecked():
                 self.btn_load.setText("Görüntü Yakala")
                 self.btn_load.setIcon(self.icon_cam)
+                self.btn_load.setMenu(None) # Remove menu for direct capture (v10.1)
                 self.start_camera()
                 self.btn_camera_control.setVisible(True)
                 self.current_image_path = None
@@ -300,6 +301,7 @@ class MainWindow(QMainWindow):
                 self.btn_camera_control.setVisible(False)
                 self.btn_load.setText("Resim Seç")
                 self.btn_load.setIcon(self.icon_open)
+                self.btn_load.setMenu(self.load_menu) # Restore menu for file loading (v10.1)
                 self.current_image_path = None
                 self.add_log("Dosya modu aktif.")
                 self.image_display.setText("Resim Seçmek İçin Butonu Kullanın")
@@ -659,30 +661,37 @@ class MainWindow(QMainWindow):
                 break
 
     def reset_analysis(self):
-        """Reset all analysis results and references while keeping loaded images (v8.2.2)."""
-        # 1. Clear Bridge and Global Pool
+        """Perform a full system reset: clear all sessions, gallery, and metrics (v10.2)."""
+        # 1. Clear Global Pools
         self.analyzer.clear_all_references()
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
         
-        # 2. Iterate through all loaded sessions and strip quality data
-        for session in self.image_sessions:
-            if 'detections' in session:
-                for det in session['detections']:
-                    det['quality'] = 'unclassified' # Set to default instead of popping to avoid KeyError (v8.2.6)
-                    det.pop('score', None)
-                    det.pop('feature', None)
-                    det.pop('is_ref', None)
-            session.pop('quality_results', None)
-            
-        # 3. Update Current Session view
-        if 0 <= self.current_session_index < len(self.image_sessions):
-            self.detections = self.image_sessions[self.current_session_index].get('detections', [])
+        # 2. Wipe All Image Sessions and Gallery Data
+        self.image_sessions = []
+        self.current_session_index = -1
+        self.raw_image = None
+        self.detections = []
         
-        # 4. Refresh UI and Stats
+        # 3. Physically Clear Gallery Widgets
+        for i in reversed(range(self.gallery_layout.count())):
+            item = self.gallery_layout.itemAt(i)
+            if item and item.widget():
+                item.widget().deleteLater()
+        self._gallery_widgets = []
+        self.gallery_scroll.setVisible(False)
+        
+        # 4. Sync UI and Stats
         self.stats_manager.reset_stats()
-        self.update_stats_ui()
-        self.update_visualization()
-        self.add_log("Tüm analiz verileri ve referanslar sıfırlandı. Resimler korundu.")
+        self._clear_stats_ui()
+        self.label_ref_status.setText("Referanslar: 0 Seçildi")
+        self.btn_analyze.setEnabled(False)
+        
+        if not self.radio_source_cam.isChecked():
+            self.image_display.clear()
+            self.image_display.setText("Resim Seçmek İçin Butonu Kullanın")
+            self.image_display.setStyleSheet("border: 2px dashed #333333; background-color: #1E1E1E;")
+            
+        self.add_log("Tüm galeri, analiz verileri ve referanslar sıfırlandı.")
 
     def add_reference_to_class(self, det):
         if det.get('is_ref'):

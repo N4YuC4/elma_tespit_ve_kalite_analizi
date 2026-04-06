@@ -14,6 +14,7 @@ env/
 
 # Project Specific
 settings.yaml
+rapor
 
 # IDEs
 .vscode/

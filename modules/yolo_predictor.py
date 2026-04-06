@@ -43,12 +43,13 @@ class YoloPredictor:
             return None, []
 
         try:
-            results = self.model(image, device=device)
+            # Set confidence threshold to 0.81 for industrial precision (v11.9)
+            results = self.model(image, device=device, conf=0.81)
         except Exception as e:
             if self.use_gpu:
                 print(f"UYARI: GPU hızlandırma başarısız oldu, CPU moduna dönülüyor. Hata: {e}")
                 self.use_gpu = False
-                results = self.model(image, device='cpu')
+                results = self.model(image, device='cpu', conf=0.81)
             else:
                 print(f"Kritik tahmin hatası: {e}")
                 return image, []
