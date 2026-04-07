@@ -3,15 +3,17 @@ import cv2
 import numpy as np
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                              QLabel, QPushButton, QFileDialog, QRadioButton, 
-                             QButtonGroup, QGroupBox, QComboBox, QFrame, QScrollArea, QStatusBar, QMessageBox, QSizePolicy, QToolButton)
+                             QButtonGroup, QGroupBox, QComboBox, QFrame, QScrollArea, QStatusBar, QMessageBox, QSizePolicy, QToolButton, QTableWidget, QTableWidgetItem, QHeaderView)
 from PyQt6.QtGui import QPixmap, QImage, QIcon
 from PyQt6.QtCore import Qt, QByteArray, QTimer, pyqtSignal, QThread, QSize
 from PyQt6 import uic
+from datetime import datetime
 
 from modules.yolo_predictor import YoloPredictor
 from modules.color_analyzer import ColorAnalyzer
 from modules.stats_manager import StatsManager
 from modules.settings_manager import SettingsManager
+from modules.size_analyzer import SizeAnalyzer
 from modules.camera_manager import CameraManager
 from gui.settings_dialog import SettingsDialog
 from PyQt6.QtWidgets import QDialog, QTextEdit
@@ -61,25 +63,43 @@ class AnalysisWorker(QThread):
     finished = pyqtSignal(list)
     error = pyqtSignal(str)
 
-    def __init__(self, analyzer, image, detections):
+    def __init__(self, analyzer, size_analyzer, image, detections):
         super().__init__()
         self.analyzer = analyzer
+        self.size_analyzer = size_analyzer
         self.image = image
         self.detections = detections
 
     def run(self):
         try:
+            h, w = self.image.shape[:2]
+            scale_mm_per_px = self.size_analyzer.get_scale_from_detections(w, h, self.detections)
+            
+            apple_counter = 1
             for det in self.detections:
                 cls_name = det.get('name', '').lower()
                 is_apple = any(kw in cls_name for kw in ['elma', 'apple'])
                 
-                if is_apple and not det.get('is_ref', False):
-                    feature = self.analyzer.extract_features(self.image, det['box'])
-                    if feature is not None:
-                        quality, score = self.analyzer.classify(feature)
-                        det['quality'] = quality
-                        det['score'] = score
-                        det['feature'] = feature # Store raw LAB [L, a, b] values
+                if is_apple:
+                    # Assign ID
+                    if 'id' not in det:
+                        det['id'] = apple_counter
+                        apple_counter += 1
+                    
+                    # Calculate Size
+                    if 'size_mm' not in det:
+                        if 'mask' in det:
+                            det['size_mm'] = self.size_analyzer.measure_apple(det['mask'], self.image.shape, scale_mm_per_px)
+                        else:
+                            det['size_mm'] = 0.0
+
+                    if not det.get('is_ref', False):
+                        feature = self.analyzer.extract_features(self.image, det['box'])
+                        if feature is not None:
+                            quality, score = self.analyzer.classify(feature)
+                            det['quality'] = quality
+                            det['score'] = score
+                            det['feature'] = feature # Store raw LAB [L, a, b] values
             self.finished.emit(self.detections)
         except Exception as e:
             self.error.emit(str(e))
@@ -136,6 +156,7 @@ class MainWindow(QMainWindow):
         
         self.predictor = YoloPredictor(model_path=model_path, use_gpu=use_gpu)
         self.analyzer = ColorAnalyzer()
+        self.size_analyzer = SizeAnalyzer()
         self.stats_manager = StatsManager()
         self.camera_manager = CameraManager(self.settings_manager)
         
@@ -144,7 +165,7 @@ class MainWindow(QMainWindow):
         self._gallery_widgets = []   
         self._showing_live = True    
         
-        # 🧪 Global Analysis State (v7.3)
+        # 🧪 Analysis State (v7.3)
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []} 
         self._batch_queue = []
         self._is_batch_active = False
@@ -155,6 +176,7 @@ class MainWindow(QMainWindow):
         self._is_toggling_source = False 
         self._camera_busy = False 
         self.camera_worker = None 
+        self._current_export_dir = None
         
         # 📂 Enable Drag & Drop (v7.7)
         self.setAcceptDrops(True)
@@ -200,8 +222,23 @@ class MainWindow(QMainWindow):
         self.label_stats_content.setTextFormat(Qt.TextFormat.RichText)
         self.label_stats_content.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         
-        # Add a subtle spacer to push things to top if needed
-        self.right_layout.setStretchFactor(self.label_stats_content, 1)
+        # Add Apple Size Table to Right Panel
+        self.table_apples = QTableWidget()
+        self.table_apples.setColumnCount(3)
+        self.table_apples.setHorizontalHeaderLabels(["ID", "Kalite", "Boyut (mm)"])
+        self.table_apples.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table_apples.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table_apples.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.table_apples.setStyleSheet("""
+            QTableWidget { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333; gridline-color: #444; }
+            QHeaderView::section { background-color: #2D2D2D; color: #3498DB; font-weight: bold; padding: 4px; border: 1px solid #333; }
+        """)
+        
+        self.right_layout.insertWidget(self.right_layout.indexOf(self.label_stats_content) + 1, self.table_apples)
+        
+        # Adjust stretch factors
+        self.right_layout.setStretchFactor(self.label_stats_content, 0)
+        self.right_layout.setStretchFactor(self.table_apples, 1)
         self.right_layout.setContentsMargins(15, 25, 15, 15)
         self.right_layout.setSpacing(20)
         
@@ -460,7 +497,7 @@ class MainWindow(QMainWindow):
             self.switch_session(start_index)
 
     def _create_session(self, file_path, img):
-        session = {'file_path': file_path, 'raw_image': img, 'detections': [], 'quality_results': None}
+        session = {'file_path': file_path, 'raw_image': img, 'detections': [], 'quality_results': None, 'selected_refs': {'Yüksek': [], 'Orta': [], 'Düşük': []}}
         self.image_sessions.append(session)
         self._add_thumbnail(img, len(self.image_sessions) - 1)
         self.gallery_scroll.setVisible(True)
@@ -490,14 +527,21 @@ class MainWindow(QMainWindow):
         self.current_session_index = index
         session = self.image_sessions[index]
         self.raw_image, self.detections, self.current_image_path = session['raw_image'], session['detections'], session['file_path']
+        
+        if 'selected_refs' not in session:
+            session['selected_refs'] = {'Yüksek': [], 'Orta': [], 'Düşük': []}
+        self.selected_refs = session['selected_refs']
+        
         self.update_visualization()
         self._sync_analyzer_from_session()
         for i, w in enumerate(self._gallery_widgets):
             w.setStyleSheet("border: 2px solid #00DD88;" if i == index else "")
         self.btn_yolo.setEnabled(True)
         self.btn_analyze.setEnabled(len(self.detections) > 0)
+        self._update_apple_table()
         if session['quality_results']: self._update_stats_ui(session['quality_results'])
         else: self._clear_stats_ui()
+        self._update_size_stats_ui()
 
     def _update_stats_ui(self, results):
         self.label_high.setText(f"Yüksek Kalite: {results.get('Yüksek', 0)}")
@@ -512,8 +556,89 @@ class MainWindow(QMainWindow):
         self.label_stats_content.setText("Bekleniyor...")
         self.update_stats_ui()
 
+    def _update_size_stats_ui(self):
+        stats = self._get_size_stats_data()
+        if not stats: return
+        
+        size_html = f"<div style='margin-top:10px; padding-top:10px; border-top:1px solid #555;'><h3 style='color:#E67E22; margin-bottom:5px;'>Boyut İstatistikleri (Mevcut Görsel)</h3>"
+        size_html += f"<p style='margin:0;'>Toplam Adet: {stats['count']}</p>"
+        size_html += f"<p style='margin:0; color:#BDC3C7;'>Min: {stats['min']:.1f} mm | Max: {stats['max']:.1f} mm</p>"
+        size_html += f"<p style='margin:0; color:#3498DB;'>Q1 (%25): {stats['q1']:.1f} mm</p>"
+        size_html += f"<p style='margin:0; color:#2ECC71;'>Medyan (Q2): {stats['q2']:.1f} mm</p>"
+        size_html += f"<p style='margin:0; color:#E74C3C;'>Q3 (%75): {stats['q3']:.1f} mm</p>"
+        size_html += f"<p style='margin:0; font-weight:bold;'>Ortalama: {stats['avg']:.1f} mm</p>"
+        size_html += "</div>"
+        
+        current_text = self.label_stats_content.text()
+        self.label_stats_content.setText(current_text + size_html)
+
+    def _get_size_stats_data(self):
+        sizes = []
+        for det in self.detections:
+            if 'size_mm' in det and det['size_mm'] > 0:
+                sizes.append(det['size_mm'])
+        
+        if not sizes: return None
+        
+        sizes_arr = np.array(sizes)
+        return {
+            'count': len(sizes_arr),
+            'min': np.min(sizes_arr),
+            'max': np.max(sizes_arr),
+            'q1': np.percentile(sizes_arr, 25),
+            'q2': np.percentile(sizes_arr, 50),
+            'q3': np.percentile(sizes_arr, 75),
+            'avg': np.mean(sizes_arr)
+        }
+
+    def _export_to_txt(self, detections, counts):
+        if not self._current_export_dir: return
+        
+        if self.current_session_index < 0 or self.current_session_index >= len(self.image_sessions): return
+        session = self.image_sessions[self.current_session_index]
+        file_path = session['file_path']
+        base_name = os.path.splitext(os.path.basename(file_path))[0]
+        
+        export_path = os.path.join(self._current_export_dir, f"{base_name}_analiz.txt")
+        
+        size_stats = self._get_size_stats_data()
+        
+        lines = []
+        # --- HEADER BLOCK (Machine Readable) ---
+        lines.append(f"Gorsel: {base_name}")
+        lines.append(f"Tam_Yol: {file_path}")
+        lines.append(f"Analiz_Tarihi: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        lines.append(f"Toplam_Elma: {len([d for d in detections if 'id' in d])}")
+        lines.append("-" * 40)
+        
+        # --- DATA TABLE (Human & Machine Readable) ---
+        lines.append(f"{'ID':<5} | {'Kalite':<10} | {'Boyut_mm':<10}")
+        lines.append("-" * 30)
+        for det in sorted([d for d in detections if 'id' in d], key=lambda x: x['id']):
+            lines.append(f"{det['id']:<5} | {det.get('quality', 'N/A'):<10} | {det.get('size_mm', 0.0):<10.2f}")
+        lines.append("-" * 40)
+        
+        # --- SUMMARY STATS BLOCK (Machine Readable) ---
+        lines.append(f"Yuksek_Kalite: {counts.get('Yüksek', 0)}")
+        lines.append(f"Orta_Kalite: {counts.get('Orta', 0)}")
+        lines.append(f"Dusuk_Kalite: {counts.get('Düşük', 0)}")
+        
+        if size_stats:
+            lines.append(f"Boyut_Min: {size_stats['min']:.2f}")
+            lines.append(f"Boyut_Max: {size_stats['max']:.2f}")
+            lines.append(f"Q1_Yuzde25: {size_stats['q1']:.2f}")
+            lines.append(f"Q2_Medyan: {size_stats['q2']:.2f}")
+            lines.append(f"Q3_Yuzde75: {size_stats['q3']:.2f}")
+            lines.append(f"Boyut_Ortalama: {size_stats['avg']:.2f}")
+        
+        try:
+            with open(export_path, 'w', encoding='utf-8') as f:
+                f.write("\n".join(lines))
+        except Exception as e:
+            self.add_log(f"Rapor Kayıt Hatası ({base_name}): {e}")
+
     def _sync_analyzer_from_session(self):
-        """Restore global references to analyzer logic after clear (v8.2.5)."""
+        """Restore local references to analyzer logic after clear (v8.2.5)."""
         self.analyzer.clear_all_references()
         for class_name, features in self.selected_refs.items():
             for feat in features:
@@ -521,7 +646,7 @@ class MainWindow(QMainWindow):
         
         total = sum(len(v) for v in self.selected_refs.values())
         self.label_ref_status.setText(f"Referanslar: {total} Seçildi")
-        if total > 0: self.add_log(f"Global referanslar ({total}) yüklendi.")
+        if total > 0: self.add_log(f"Görsel referansları ({total}) yüklendi.")
 
     def run_yolo(self):
         if not self.image_sessions:
@@ -582,6 +707,11 @@ class MainWindow(QMainWindow):
             color = COLOR_MAP['kasa'] if is_kasa else COLOR_MAP.get(q, COLOR_MAP['unclassified'])
             cv2.rectangle(img_draw, (x1, y1), (x2, y2), color, 3)
             if det.get('is_ref'): cv2.circle(img_draw, (x1+15, y1+15), 10, color, -1)
+            
+            # Draw Apple ID if present
+            if 'id' in det:
+                cv2.putText(img_draw, f"ID: {det['id']}", (x1, max(20, y1 - 10)), 
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
 
         img_rgb = cv2.cvtColor(img_draw, cv2.COLOR_BGR2RGB)
         q_img = QImage(img_rgb.data, img_rgb.shape[1], img_rgb.shape[0], img_rgb.shape[1]*3, QImage.Format.Format_RGB888)
@@ -589,6 +719,13 @@ class MainWindow(QMainWindow):
 
     def run_analysis(self):
         if not self.image_sessions: return
+        
+        # 📂 Create Export Session (v8.3)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self._current_export_dir = os.path.join(os.getcwd(), "exports", f"analiz_{timestamp}")
+        os.makedirs(self._current_export_dir, exist_ok=True)
+        self.add_log(f"Analiz başlatıldı. Sonuçlar şuraya kaydedilecek: {os.path.basename(self._current_export_dir)}")
+
         self._is_batch_active = True
         self._batch_queue = list(range(len(self.image_sessions)))
         self._process_next_batch_analysis()
@@ -601,21 +738,61 @@ class MainWindow(QMainWindow):
         next_idx = self._batch_queue.pop(0)
         self.switch_session(next_idx)
         if not self.detections: QTimer.singleShot(50, self._process_next_batch_analysis); return
-        self.analysis_worker = AnalysisWorker(self.analyzer, self.raw_image, self.detections)
+        self.analysis_worker = AnalysisWorker(self.analyzer, self.size_analyzer, self.raw_image, self.detections)
         self.analysis_worker.finished.connect(self.on_analysis_finished)
-        self.analysis_worker.error.connect(lambda err: self.add_log(f"<span style='color: #E74C3C;'>Analiz Hatası: {err}</span>"))
+        self.analysis_worker.error.connect(lambda err: (
+            self.add_log(f"<span style='color: #E74C3C;'>Analiz Hatası: {err}</span>"),
+            QTimer.singleShot(100, self._process_next_batch_analysis) if self._is_batch_active else None
+        ))
         self.analysis_worker.start()
 
+    def _update_apple_table(self):
+        self.table_apples.setRowCount(0)
+        
+        valid_apples = [d for d in self.detections if 'id' in d]
+        if not valid_apples:
+            return
+            
+        self.table_apples.setRowCount(len(valid_apples))
+        
+        for row, det in enumerate(valid_apples):
+            item_id = QTableWidgetItem(str(det['id']))
+            item_id.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            
+            q_val = det.get('quality', 'unclassified')
+            item_q = QTableWidgetItem(q_val)
+            item_q.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            
+            size_val = det.get('size_mm', 0.0)
+            item_size = QTableWidgetItem(f"{size_val:.1f}")
+            item_size.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            
+            # optional coloring
+            if q_val == 'Yüksek': item_q.setForeground(Qt.GlobalColor.green)
+            elif q_val == 'Düşük': item_q.setForeground(Qt.GlobalColor.red)
+            elif q_val == 'Orta': item_q.setForeground(Qt.GlobalColor.cyan)
+            
+            self.table_apples.setItem(row, 0, item_id)
+            self.table_apples.setItem(row, 1, item_q)
+            self.table_apples.setItem(row, 2, item_size)
+            
     def on_analysis_finished(self, detections):
         self.detections = detections
         counts = {'Yüksek': 0, 'Orta': 0, 'Düşük': 0}
+        
         for det in self.detections:
             q = det.get('quality', 'unclassified')
             if q in counts: counts[q] += 1
+                
         if 0 <= self.current_session_index < len(self.image_sessions):
             self.image_sessions[self.current_session_index]['quality_results'] = counts
+            
         self.update_visualization()
+        self._update_apple_table()
         self._update_stats_ui(counts)
+        self._update_size_stats_ui()
+        self._export_to_txt(detections, counts)
+
         if self._is_batch_active: QTimer.singleShot(100, self._process_next_batch_analysis)
 
     def _get_image_render_data(self):
@@ -705,14 +882,18 @@ class MainWindow(QMainWindow):
                 self.analyzer.remove_reference(cls, feature)
                 det['is_ref'] = False
                 det['quality'] = 'unclassified'
-                self.add_log(f"Global {cls} referansı kaldırıldı.")
+                self.add_log(f"Yerel {cls} referansı kaldırıldı.")
                 self.update_after_ref_change()
                 return
 
-        # TOGGLE ON: Add to global pool (Limit removed in v8.4)
+        # TOGGLE ON: Add to global pool
         sel_class = "Yüksek"
         if self.radio_mid.isChecked(): sel_class = "Orta"
         elif self.radio_low.isChecked(): sel_class = "Düşük"
+
+        if len(self.selected_refs[sel_class]) >= 3:
+            self.add_log(f"<span style='color: #E74C3C;'>Uyarı: {sel_class} sınıfı için en fazla 3 referans seçebilirsiniz!</span>")
+            return
 
         feature = self.analyzer.extract_features(self.raw_image, det['box'])
         if feature is not None:
@@ -721,13 +902,15 @@ class MainWindow(QMainWindow):
             det['quality'] = sel_class
             det['is_ref'] = True
             det['feature'] = feature # Store for later removal
-            self.add_log(f"Global {sel_class} referansı eklendi.")
+            self.add_log(f"Yerel {sel_class} referansı eklendi.")
             self.update_after_ref_change()
 
     def update_after_ref_change(self):
         total = sum(len(v) for v in self.selected_refs.values())
         self.label_ref_status.setText(f"Referanslar: {total} Seçildi")
-        self.btn_analyze.setEnabled(total > 0)
+        
+        # Enable analysis if at least 2 references are selected (overall)
+        self.btn_analyze.setEnabled(total >= 2)
         self.update_visualization()
         self.update_stats_ui()
 

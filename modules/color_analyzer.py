@@ -71,7 +71,7 @@ class ColorAnalyzer:
         Classify an apple using CIEDE2000 distance logic (v7.8).
         """
         if not any(self.classes.values()):
-            return 'unclassified'
+            return 'unclassified', 0.0
             
         scores = {}
         feature_np = np.asarray(feature, dtype=np.float32)
@@ -87,7 +87,7 @@ class ColorAnalyzer:
                 scores[class_name] = score
         
         # Pick the class with minimum CIEDE2000 distance
-        best_class = min(scores, key=scores.get)
+        best_class = min(scores, key=lambda k: scores[k])
         best_score = scores[best_class]
         
         if best_score == float('inf'):

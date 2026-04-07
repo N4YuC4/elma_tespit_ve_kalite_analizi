@@ -179,7 +179,7 @@ def classify_apples_main(apples, ref_list, masks=None, keep_reference_label=Fals
                 label: compute_class_distance(apple_features[i], ref_feats)
                 for label, ref_feats in class_refs.items()
             }
-            label = min(scores, key=scores.get)
+            label = min(scores, key=lambda k: scores[k])
 
         results.append((apple_id, label))
 

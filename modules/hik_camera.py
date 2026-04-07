@@ -1,5 +1,8 @@
 import sys
 import os
+from typing import TYPE_CHECKING, Optional
+if TYPE_CHECKING:
+    from .settings_manager import SettingsManager
 import numpy as np
 import cv2
 import ctypes
@@ -19,7 +22,7 @@ class HikCamera(CameraBase):
         self.MvCameraControl = None
         self.MvCameraControlModule = None
         self._initialized = False
-        self.settings_manager = None # Will be set by manager
+        self.settings_manager: Optional['SettingsManager'] = None # Will be set by manager
         
         # Software Color Balance Fallback
         self.sw_red_gain = 1.0
@@ -72,13 +75,18 @@ class HikCamera(CameraBase):
             sys.path.insert(0, python_sdk_path)
             
         try:
-            import MvCameraControl_class
+            # We use a dynamic import because the SDK is not in the standard search path.
+            # pylint: disable=import-error
+            import MvCameraControl_class # type: ignore
             self.MvCameraControlModule = MvCameraControl_class
             self.MvCameraControl = MvCameraControl_class.MvCamera
             self._initialized = True
             return True
-        except Exception as e:
+        except ImportError as e:
             print(f"Hata: MvCameraControl_class yüklenemedi. Bağımlılıklar eksik olabilir: {e}")
+            return False
+        except Exception as e:
+            print(f"Kritik hata: HikRobot SDK yükleme sırasında beklenmeyen bir sorun oluştu: {e}")
             return False
 
     def _parse_device_info(self, mvcc_dev_info):
@@ -456,6 +464,10 @@ class HikCamera(CameraBase):
         if ret_conv != 0:
             return False, None
             
+        # Buffer check (should be initialized above, but for static analysis safety)
+        if self._dst_buf is None:
+            return False, None
+            
         frame_data = np.frombuffer(self._dst_buf, count=self._dst_buf_size, dtype=np.uint8)
         frame = frame_data.reshape((h, w, 3))
         
@@ -467,7 +479,8 @@ class HikCamera(CameraBase):
         # 🛠️ SOFTWARE COLOR CORRECTION via cached LUT (ultra-fast)
         if self.sw_red_gain != 1.0 or self.sw_blue_gain != 1.0 or self.sw_green_gain != 1.0:
             self._build_color_lut()
-            frame = cv2.LUT(frame, self._color_lut)
+            if self._color_lut is not None:
+                frame = cv2.LUT(frame, self._color_lut)
         
         return True, frame
 

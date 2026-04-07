@@ -195,7 +195,7 @@
               <bool>false</bool>
              </property>
              <property name="text">
-              <string>Renk Analizini Başlat</string>
+              <string>Kasa Analizini Başlat</string>
              </property>
             </widget>
            </item>

@@ -1,13 +1,13 @@
 # Elma Tespit ve Kalite Analizi
 
-Bu proje, elma görüntüleri üzerinde YOLO tabanlı segmentasyon yaparak elmaları tespit eden ve ardından renk analizi ile kalite sınıflandırması gerçekleştiren bir masaüstü uygulamasıdır.
+Bu proje, elma görüntüleri üzerinde YOLO tabanlı segmentasyon yaparak elmaları tespit eden ve ardından kasa analizi ile kalite sınıflandırması gerçekleştiren bir masaüstü uygulamasıdır.
 
 ## 🍎 Proje Özellikleri
 
 - **Modern Kullanıcı Arayüzü**: PyQt5 ile geliştirilmiş, kullanıcı dostu ve "Premium Dark" temalı arayüz.
 - **Resim Seçimi**: Analiz edilmek istenen elma resimlerini kolayca içe aktarma ve önizleme.
 - **YOLO Segmentasyonu (Gelecek)**: Tespit edilen elmaların maskelenmesi ve koordinatlarının belirlenmesi.
-- **Renk Analizi (Gelecek)**: YOLO ile tespit edilen elmalar arasından her kalite sınıfı (3 sınıf) için 3'er adet referans elma seçilerek kalan elmaların bu referanslara göre sınıflandırılması.
+- **Kasa Analizi**: YOLO ile tespit edilen elmalar arasından her kalite sınıfı (3 sınıf) için 3'er adet referans elma seçilerek kalan elmaların bu referanslara göre sınıflandırılması.
 
 ## 🛠️ Kurulum
 

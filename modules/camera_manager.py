@@ -1,10 +1,11 @@
+from typing import Optional
 from .settings_manager import SettingsManager
 from .opencv_camera import CvCamera
 from .hik_camera import HikCamera
 
 class CameraManager:
     """Factory and manager for camera backends."""
-    def __init__(self, settings_manager=None):
+    def __init__(self, settings_manager: Optional[SettingsManager] = None):
         self.settings_manager = settings_manager or SettingsManager()
         self.current_camera = None
 
