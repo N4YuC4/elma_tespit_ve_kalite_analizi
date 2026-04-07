@@ -1,15 +1,33 @@
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QPushButton, QSlider, QDoubleSpinBox, QGroupBox)
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer
+from PyQt6.QtCore import Qt, QTimer
+from typing import Optional, TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from modules.camera_interface import CameraBase
 
 class CameraControlDialog(QDialog):
-    def __init__(self, camera, parent=None):
+    """
+    Kamera görüntüleme parametrelerinin gerçek zamanlı ayarlanması için diyalog penceresi.
+    
+    Pozlama, kazanç ve beyaz dengesi için sürgüler ve giriş kutuları sağlar. 
+    Endüstriyel kamera SDK'sını hızlı donanım komutlarıyla zorlamamak için 
+    yazılımsal bir gecikme (debounce) zamanlayıcısı uygular.
+    """
+    def __init__(self, camera: 'CameraBase', parent: Optional[Any] = None) -> None:
+        """
+        Kamera kontrol diyaloğunu başlatır.
+        
+        Args:
+            camera (CameraBase): Kontrol edilecek aktif kamera örneği.
+            parent (QWidget, opsiyonel): Modal davranış için üst bileşen.
+        """
         super().__init__(parent)
         self.camera = camera
         self.setWindowTitle("Kamera Görüntü Ayarları")
         self.setFixedWidth(450)
         
-        # Performance: Debounce timer to prevent SDK from lagging the UI
+        # Performans: SDK'nın arayüzü yavaşlatmasını önlemek için zamanlayıcı (debounce)
         self.debounce_timer = QTimer()
         self.debounce_timer.setSingleShot(True)
         self.debounce_timer.timeout.connect(self.apply_hardware_settings)
@@ -61,17 +79,18 @@ class CameraControlDialog(QDialog):
         self.init_ui()
         self.load_initial_values()
 
-    def init_ui(self):
+    def init_ui(self) -> None:
+        """Donanım desteğine göre dinamik olarak kontrol arayüzünü oluşturur."""
         layout = QVBoxLayout(self)
         layout.setSpacing(20)
 
-        # Optimization Section
-        self.btnOptimize = QPushButton("🪄 Otomatik Optimize Et (Tek Tıkla)")
+        # Optimizasyon Bölümü
+        self.btnOptimize = QPushButton("Otomatik Optimize Et")
         self.btnOptimize.setObjectName("btnOptimize")
         self.btnOptimize.clicked.connect(self.optimize_now)
         layout.addWidget(self.btnOptimize)
         
-        # Check support for features
+        # Özellik desteğini kontrol et
         has_exposure = self.camera.is_feature_supported("ExposureTime")
         has_gain = self.camera.is_feature_supported("Gain")
         has_wb = self.camera.is_feature_supported("BalanceWhiteAuto")
@@ -138,7 +157,7 @@ class CameraControlDialog(QDialog):
             wb_group.setLayout(wb_layout)
             layout.addWidget(wb_group)
         else:
-            info_label = QLabel("ℹ️ Bu kamera modeli renk ayarlarını desteklemiyor (Siyah-Beyaz).")
+            info_label = QLabel("Bilgi: Bu kamera modeli renk ayarlarını desteklemiyor (Siyah-Beyaz).")
             info_label.setStyleSheet("color: #fab387; font-style: italic;")
             layout.addWidget(info_label)
 
@@ -147,7 +166,8 @@ class CameraControlDialog(QDialog):
         self.btnClose.clicked.connect(self.accept)
         layout.addWidget(self.btnClose)
 
-    def load_initial_values(self):
+    def load_initial_values(self) -> None:
+        """Donanımdan mevcut durumları sorgular ve arayüz alanlarını günceller."""
         if not self.camera: return
         
         # Exposure
@@ -177,33 +197,42 @@ class CameraControlDialog(QDialog):
             self.slider_red.blockSignals(False)
             self.slider_blue.blockSignals(False)
 
-    def on_exp_slider_changed(self, value):
+    def on_exp_slider_changed(self, value: int) -> None:
+        """Sürgü değerini giriş kutusuyla eşitler ve zamanlayıcıyı başlatır."""
         self.spin_exp.blockSignals(True)
         self.spin_exp.setValue(float(value))
         self.spin_exp.blockSignals(False)
-        self.debounce_timer.start(100) # Wait 100ms before sending to hardware
+        self.debounce_timer.start(100) # Donanıma göndermeden önce 100ms bekle
 
-    def on_exp_spin_changed(self, value):
+    def on_exp_spin_changed(self, value: float) -> None:
+        """Pozlama için sürgüyü senkronize eder ve gecikme zamanlayıcısını başlatır."""
         self.slider_exp.blockSignals(True)
         self.slider_exp.setValue(int(value))
         self.slider_exp.blockSignals(False)
         self.debounce_timer.start(100)
 
-    def on_gain_slider_changed(self, value):
+    def on_gain_slider_changed(self, value: int) -> None:
+        """Giriş kutusunu senkronize eder ve kazanç için gecikme zamanlayıcısını başlatır."""
         f_value = value / 100.0
         self.spin_gain.blockSignals(True)
         self.spin_gain.setValue(f_value)
         self.spin_gain.blockSignals(False)
         self.debounce_timer.start(100)
 
-    def on_gain_spin_changed(self, value):
+    def on_gain_spin_changed(self, value: float) -> None:
+        """Sürgüyü senkronize eder ve kazanç için gecikme zamanlayıcısını başlatır."""
         self.slider_gain.blockSignals(True)
         self.slider_gain.setValue(int(value * 100))
         self.slider_gain.blockSignals(False)
         self.debounce_timer.start(100)
 
-    def apply_hardware_settings(self):
-        """Thread-safe-ish application of settings to minimize lag."""
+    def apply_hardware_settings(self) -> None:
+        """
+        Mevcut arayüz değerlerini donanıma gönderir.
+        
+        Bu metot, hızlı kullanıcı etkileşimi sırasında SDK içinde 
+        kaynak çekişmesini önlemek için gecikme zamanlayıcısı tarafından çağrılır.
+        """
         if not self.camera: return
         
         if hasattr(self, 'spin_exp'):
@@ -215,22 +244,24 @@ class CameraControlDialog(QDialog):
             self.camera.set_white_balance_ratio(0, self.slider_red.value() / 100.0)
             self.camera.set_white_balance_ratio(2, self.slider_blue.value() / 100.0)
             
-        # 💾 SAVE FOR NEXT TIME
+        # SAVE FOR NEXT TIME
         self.camera.save_settings()
 
-    def on_wb_changed(self, value):
+    def on_wb_changed(self, value: int) -> None:
+        """Beyaz dengesi kanal değişiklikleri için gecikmeyi tetikler."""
         self.debounce_timer.start(100)
 
-    def optimize_now(self):
-        self.btnOptimize.setText("⏳ Optimize Ediliyor...")
+    def optimize_now(self) -> None:
+        """Otomatik donanım optimizasyon dizisini tetikler."""
+        self.btnOptimize.setText("Optimize Ediliyor...")
         self.btnOptimize.setEnabled(False)
         
         if self.camera.optimize_image():
-            # Refresh values after a short delay for camera to stabilize
+            # Kameranın stabilize olması için kısa bir gecikmeden sonra değerleri yenile
             QTimer.singleShot(1000, self.load_initial_values)
-            QTimer.singleShot(1000, lambda: self.btnOptimize.setText("🪄 Optimize Edildi!"))
-            QTimer.singleShot(2000, lambda: self.btnOptimize.setText("🪄 Otomatik Optimize Et (Tek Tıkla)"))
+            QTimer.singleShot(1000, lambda: self.btnOptimize.setText("Optimize Edildi!"))
+            QTimer.singleShot(2000, lambda: self.btnOptimize.setText("Otomatik Optimize Et"))
             QTimer.singleShot(2000, lambda: self.btnOptimize.setEnabled(True))
         else:
-            self.btnOptimize.setText("❌ Hata!")
+            self.btnOptimize.setText("Hata oluştu!")
             QTimer.singleShot(2000, lambda: self.btnOptimize.setEnabled(True))

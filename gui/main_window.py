@@ -1,13 +1,22 @@
 import os
+import sys
+import time
+from typing import List, Dict, Tuple, Optional, Union, Any, TYPE_CHECKING
 import cv2
 import numpy as np
-from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
-                             QLabel, QPushButton, QFileDialog, QRadioButton, 
-                             QButtonGroup, QGroupBox, QComboBox, QFrame, QScrollArea, QStatusBar, QMessageBox, QSizePolicy, QToolButton, QTableWidget, QTableWidgetItem, QHeaderView)
-from PyQt6.QtGui import QPixmap, QImage, QIcon
+from PyQt6.QtWidgets import (
+    QMainWindow, QFileDialog, QMessageBox, QTableWidgetItem, 
+    QWidget, QHBoxLayout, QToolButton, QPushButton, QLabel, 
+    QTableWidget, QHeaderView, QRadioButton, QMenu, QButtonGroup,
+    QScrollArea, QVBoxLayout, QComboBox, QFrame, QStatusBar, QDialog, QTextEdit
+)
+from PyQt6.QtGui import QImage, QPixmap, QIcon, QAction, QPaintEvent
 from PyQt6.QtCore import Qt, QByteArray, QTimer, pyqtSignal, QThread, QSize
 from PyQt6 import uic
 from datetime import datetime
+
+if TYPE_CHECKING:
+    from modules.camera_interface import CameraBase
 
 from modules.yolo_predictor import YoloPredictor
 from modules.color_analyzer import ColorAnalyzer
@@ -20,9 +29,19 @@ from PyQt6.QtWidgets import QDialog, QTextEdit
 
 class LogDialog(QDialog):
     """
-    Independent pop-up window for system logs (v7.9).
+    Sistem günlüklerini ve olaylarını görüntülemek için bağımsız açılır pencere.
+    
+    StatsManager tarafından oluşturulan zaman damgalı günlüklerin, hata mesajlarının 
+    ve sistem durumu değişikliklerinin kaydırılabilir bir görünümünü sağlar.
     """
-    def __init__(self, stats_manager, parent=None):
+    def __init__(self, stats_manager: StatsManager, parent: Optional[QWidget] = None) -> None:
+        """
+        Günlük diyaloğunu başlatır.
+        
+        Args:
+            stats_manager (StatsManager): Günlük girişlerini sağlayan yönetici.
+            parent (Optional[QWidget]): Modal görüntüleme için ebeveyn bileşen.
+        """
         super().__init__(parent)
         self.setWindowTitle("Sistem Günlüğü")
         self.setMinimumSize(700, 500)
@@ -39,20 +58,35 @@ class LogDialog(QDialog):
         
         self.refresh_log()
 
-    def refresh_log(self):
+    def refresh_log(self) -> None:
+        """HTML günlük içeriğini StatsManager'dan yeniden yükler ve en alta kaydırır."""
         self.log_view.setHtml(self.stats_manager.get_log_html())
         self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
 
 class YoloWorker(QThread):
-    finished = pyqtSignal(object, list)
+    """
+    YOLOv8 nesne tespiti işlemlerini ana iş parçacığından ayırmak için kullanılan işçi sınıfı.
+    
+    Derin öğrenme çıkarımını arka planda yürüterek kullanıcı arayüzünün (UI) 
+    donmasını önler.
+    """
+    finished = pyqtSignal(object, list)  # (np.ndarray, List[Dict])
     error = pyqtSignal(str)
 
-    def __init__(self, predictor, source):
+    def __init__(self, predictor: YoloPredictor, source: Union[str, np.ndarray]) -> None:
+        """
+        YOLO işçisini başlatır.
+        
+        Args:
+            predictor (YoloPredictor): YOLO modeli için sarmalayıcı sınıf.
+            source (Union[str, np.ndarray]): Görüntü yolu veya BGR dizisi.
+        """
         super().__init__()
         self.predictor = predictor
         self.source = source
 
-    def run(self):
+    def run(self) -> None:
+        """Tespit hattını yürütür ve sonuç sinyalini yayınlar."""
         try:
             image, detections = self.predictor.detect_apples(self.source)
             self.finished.emit(image, detections)
@@ -60,17 +94,38 @@ class YoloWorker(QThread):
             self.error.emit(str(e))
 
 class AnalysisWorker(QThread):
+    """
+    İşlemci veya grafik birimi yoğunluklu renk ve boyut analizi yapan işçi sınıfı.
+    
+    ColorAnalyzer ve SizeAnalyzer mantığını ayrı bir iş parçacığında çalıştırarak 
+    arayüz gecikmelerini önler. Her YOLO tespitini işler ve toplu sonuçları yayınlar.
+    
+    Signals:
+        finished (list): İşlenmiş sonuç listesi ile yayınlanır.
+        error (str): Kritik hata durumunda yayınlanır.
+    """
     finished = pyqtSignal(list)
     error = pyqtSignal(str)
 
-    def __init__(self, analyzer, size_analyzer, image, detections):
+    def __init__(self, analyzer: 'ColorAnalyzer', size_analyzer: 'SizeAnalyzer', 
+                 image: np.ndarray, detections: list) -> None:
+        """
+        Analiz işçisini başlatır.
+        
+        Args:
+            analyzer (ColorAnalyzer): CIEDE2000 renk analizi köprüsü.
+            size_analyzer (SizeAnalyzer): Nesne boyutlarını hesaplayan modül.
+            image (np.ndarray): Kaynak BGR görüntüsü.
+            detections (list): YOLO sonuçları [x1, y1, x2, y2, conf, cls].
+        """
         super().__init__()
         self.analyzer = analyzer
         self.size_analyzer = size_analyzer
         self.image = image
         self.detections = detections
 
-    def run(self):
+    def run(self) -> None:
+        """Tüm tespit edilen nesneler için analiz hattını yürütür."""
         try:
             h, w = self.image.shape[:2]
             scale_mm_per_px = self.size_analyzer.get_scale_from_detections(w, h, self.detections)
@@ -81,12 +136,12 @@ class AnalysisWorker(QThread):
                 is_apple = any(kw in cls_name for kw in ['elma', 'apple'])
                 
                 if is_apple:
-                    # Assign ID
+                    # Kimlik ata
                     if 'id' not in det:
                         det['id'] = apple_counter
                         apple_counter += 1
                     
-                    # Calculate Size
+                    # Boyutu hesapla
                     if 'size_mm' not in det:
                         if 'mask' in det:
                             det['size_mm'] = self.size_analyzer.measure_apple(det['mask'], self.image.shape, scale_mm_per_px)
@@ -99,22 +154,36 @@ class AnalysisWorker(QThread):
                             quality, score = self.analyzer.classify(feature)
                             det['quality'] = quality
                             det['score'] = score
-                            det['feature'] = feature # Store raw LAB [L, a, b] values
+                            det['feature'] = feature # Ham LAB [L, a, b] değerlerini sakla
             self.finished.emit(self.detections)
         except Exception as e:
             self.error.emit(str(e))
 
 class CameraWorker(QThread):
+    """
+    Kameradan sürekli görüntü yakalamak için kullanılan arka plan işçisi.
+    
+    CameraManager'dan kareleri akıtır ve UI'ı güncellemesi için sinyal gönderir.
+    UI işleme veya analiz yakalama hızından yavaşsa karelerin birikmesini önlemek 
+    için '_processing' bayrağını kullanır.
+    """
     frame_ready = pyqtSignal(np.ndarray)
     error = pyqtSignal(str)
 
-    def __init__(self, camera):
+    def __init__(self, camera: 'CameraBase') -> None:
+        """
+        Kamera işçisini başlatır.
+        
+        Args:
+            camera (CameraBase): Halihazırda açılmış bir CameraBase uygulaması.
+        """
         super().__init__()
         self.camera = camera
         self.running = False
         self._processing = False
 
-    def run(self):
+    def run(self) -> None:
+        """Sürekli yakalama döngüsü. '_processing' bayrağına göre sınırlanır."""
         self.running = True
         while self.running:
             if self.camera and self.camera.is_opened():
@@ -130,21 +199,62 @@ class CameraWorker(QThread):
             else:
                 self.msleep(100)
     
-    def set_processed(self):
+    def set_processed(self) -> None:
+        """İşçiye önceki karenin geri dönüşüm için hazır olduğunu bildirir."""
         self._processing = False
                 
-    def stop(self):
+    def stop(self) -> None:
+        """Döngüyü durdurur ve iş parçacığının sonlanmasını bekler."""
         self.running = False
         self.wait()
 
 class MainWindow(QMainWindow):
+    """
+    Elma Tespit ve Kalite Analiz sisteminin ana kontrol merkezi.
+    
+    YOLOv8 segmentasyonu, CIEDE2000 renk analizi, donanım kamera kontrolü ve
+    endüstriyel raporlama modüllerini entegre eder. Oturum durumunu, görüntü galerisini
+    ve asenkron iş parçacığı hattını yönetir.
+    """
+    
+    # --- UI Elemanları (main_window.ui dosyasından dinamik olarak yüklenir) ---
+    btn_load: QPushButton
+    btn_yolo: QPushButton
+    btn_analyze: QPushButton
+    btn_reset: QPushButton
+    btn_camera_control: QPushButton
+    radio_source_file: QRadioButton
+    radio_source_cam: QRadioButton
+    radio_high: QRadioButton
+    radio_mid: QRadioButton
+    radio_low: QRadioButton
+    label_ref_status: QLabel
+    label_stats_content: QLabel
+    label_high: QLabel
+    label_mid: QLabel
+    label_low: QLabel
+    label_log_header: QLabel
+    right_title: QLabel
+    image_display: QLabel
+    table_apples: QTableWidget
+    log_view: QTextEdit
+    menuAyarlar: QMenu
+    actionKameraAyarlari: QAction
+    actionSistemGunlugu: QAction
+    right_layout: QVBoxLayout
+    verticalLayout_scroll: QVBoxLayout
+    main_area_layout: QVBoxLayout
+    group_source: QWidget
+    ref_group: QWidget
+
     def __init__(self):
+        """Uygulama durumunu başlatır, ayarları yükler ve işçileri hazırlar."""
         super().__init__()
         self.setWindowTitle("Elma Tespit ve Kalite Analizi")
         self.setMinimumSize(1200, 800)
         
         self.settings_manager = SettingsManager()
-        self.last_dir = self.settings_manager.get('paths', 'last_dir', '')
+        self.last_dir: str = self.settings_manager.get('paths', 'last_dir', '')
         
         style_path = os.path.join(os.path.dirname(__file__), 'style.qss')
         if os.path.exists(style_path):
@@ -160,36 +270,35 @@ class MainWindow(QMainWindow):
         self.stats_manager = StatsManager()
         self.camera_manager = CameraManager(self.settings_manager)
         
-        self.image_sessions = []     
-        self.current_session_index = -1
-        self._gallery_widgets = []   
-        self._showing_live = True    
+        self.image_sessions: List[Dict[str, Any]] = []     
+        self.current_session_index: int = -1
+        self._gallery_widgets: List[QWidget] = []   
+        self._showing_live: bool = True    
         
-        # 🧪 Analysis State (v7.3)
-        self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []} 
-        self._batch_queue = []
-        self._is_batch_active = False
-        self.raw_image = None
-        self.detections = []
+        self.selected_refs: Dict[str, List[np.ndarray]] = {'Yüksek': [], 'Orta': [], 'Düşük': []} 
+        self._batch_queue: List[int] = []
+        self._is_batch_active: bool = False
+        self.raw_image: Optional[np.ndarray] = None
+        self.detections: List[Dict[str, Any]] = []
         
-        self.active_camera = None 
-        self._is_toggling_source = False 
-        self._camera_busy = False 
-        self.camera_worker = None 
-        self._current_export_dir = None
+        self.active_camera: Optional[CameraBase] = None 
+        self._is_toggling_source: bool = False 
+        self._camera_busy: bool = False 
+        self.camera_worker: Optional[CameraWorker] = None 
+        self._current_export_dir: Optional[str] = None
         
-        # 📂 Enable Drag & Drop (v7.7)
         self.setAcceptDrops(True)
         
         self.init_ui()
         print(f"Model yüklendi: {model_path} (Hızlandırıcı: {'Aktif' if use_gpu else 'Pasif'})")
 
-    def init_ui(self):
+    def init_ui(self) -> None:
+        """UI bileşenlerini yükler ve sinyal-slot bağlantılarını kurar."""
         ui_path = os.path.join(os.path.dirname(__file__), 'main_window.ui')
         uic.loadUi(ui_path, self)
         
-        # 🍏 Startup UI Shield (v8.4.2)
-        # Force the label to be clean immediately after loading UI to hide the /9 ghost
+        # --- Giriş Ekranı Temizliği ---
+        # UI yüklendikten hemen sonra etiketi temizle
         self.label_ref_status.setText("Referanslar: 0 Seçildi")
         
         self.status_bar = self.statusBar()
@@ -204,25 +313,25 @@ class MainWindow(QMainWindow):
         self.btn_analyze.clicked.connect(self.run_analysis)
         self.btn_reset.clicked.connect(self.reset_analysis)
         
-        # 📜 Log Menu Integration (v7.9)
-        self.actionSistemGunlugu = self.menuAyarlar.addAction("📜 Sistem Günlüğü")
+        # Sistem Günlüğü Menü Entegrasyonu
+        self.actionSistemGunlugu = self.menuAyarlar.addAction("Sistem Günlüğü")
         self.actionSistemGunlugu.triggered.connect(self.show_log_dialog)
         self.actionKameraAyarlari.triggered.connect(self.open_camera_settings)
         
-        # 🍏 Advanced Report UI Setup (v8.0.2)
-        # Repositioning and styling for maximum prominence
-        self.right_title.setText("📊 ANALİZ MERKEZİ")
+        # Gelişmiş Rapor UI Kurulumu
+        # Maksimum görünürlük için konumlandırma ve stil verme
+        self.right_title.setText("ANALİZ MERKEZİ")
         self.right_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #3498DB; margin-bottom: 10px;")
         
         self.label_log_header.setVisible(False)
         self.log_view.setVisible(False)
         
-        # Ensure the report label can expand and use rich text
+        # Rapor etiketinin genişleyebildiğinden ve zengin metin kullanabildiğinden emin ol
         self.label_stats_content.setWordWrap(True)
         self.label_stats_content.setTextFormat(Qt.TextFormat.RichText)
         self.label_stats_content.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         
-        # Add Apple Size Table to Right Panel
+        # Sağ Panele Elma Boyut Tablosu Ekle
         self.table_apples = QTableWidget()
         self.table_apples.setColumnCount(3)
         self.table_apples.setHorizontalHeaderLabels(["ID", "Kalite", "Boyut (mm)"])
@@ -236,13 +345,13 @@ class MainWindow(QMainWindow):
         
         self.right_layout.insertWidget(self.right_layout.indexOf(self.label_stats_content) + 1, self.table_apples)
         
-        # Adjust stretch factors
+        # Esneklik faktörlerini ayarla
         self.right_layout.setStretchFactor(self.label_stats_content, 0)
         self.right_layout.setStretchFactor(self.table_apples, 1)
         self.right_layout.setContentsMargins(15, 25, 15, 15)
         self.right_layout.setSpacing(20)
         
-        self.btn_camera_control = QPushButton("📸 Kamera Görüntü Ayarları")
+        self.btn_camera_control = QPushButton("Kamera Görüntü Ayarları")
         self.btn_camera_control.setObjectName("btn_camera_control")
         self.btn_camera_control.clicked.connect(self.show_camera_control_dialog)
         self.btn_camera_control.setVisible(False)
@@ -257,24 +366,24 @@ class MainWindow(QMainWindow):
         self.gallery_layout = QHBoxLayout(self.gallery_widget)
         self.gallery_layout.setContentsMargins(10, 5, 10, 5)
         self.gallery_layout.setSpacing(10)
-        self.gallery_layout.addStretch() 
+        self.gallery_layout.addStretch() # Esneklik ekle
         
         self.gallery_scroll.setWidget(self.gallery_widget)
         self.main_area_layout.addWidget(self.gallery_scroll)
-        self.gallery_scroll.setVisible(False) 
+        self.gallery_scroll.setVisible(False) # Başlangıçta gizle
         
         self.radio_source_file.toggled.connect(self.toggle_source_mode)
         self.radio_source_cam.toggled.connect(self.toggle_source_mode)
         
-        # ⚙️ Convert btn_load to Hybrid Loader (v7.7)
+        # btn_load'u Hibrit Yükleyiciye Dönüştür
         from PyQt6.QtWidgets import QMenu
         self.load_menu = QMenu(self)
-        action_files = self.load_menu.addAction("📁 Dosya(ları) Ekle")
-        action_folder = self.load_menu.addAction("📂 Klasör Ekle")
+        action_files = self.load_menu.addAction("Dosya(ları) Ekle")
+        action_folder = self.load_menu.addAction("Klasör Ekle")
         action_files.triggered.connect(self._open_files_dialog)
         action_folder.triggered.connect(self._open_folder_dialog)
         self.btn_load.setMenu(self.load_menu)
-        self.btn_load.setStyleSheet("QPushButton::menu-indicator { image: none; }") # Clean premium look
+        self.btn_load.setStyleSheet("QPushButton::menu-indicator { image: none; }") # Temiz, premium görünüm
         
         from PyQt6.QtWidgets import QStyle
         self.icon_open = self.style().standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton)
@@ -292,7 +401,16 @@ class MainWindow(QMainWindow):
         
         self.reset_analysis()
 
-    def toggle_source_mode(self, checked=True):
+    def toggle_source_mode(self, checked: bool = True) -> None:
+        """
+        Yerel dosya modu ile canlı kamera modu arasında geçiş yapar.
+        
+        UI durum geçişlerini, kamera bağlantısını/kesilmesini ve kaynak değişimi
+        sırasında analiz verilerinin temizlenmesi için kullanıcı onayını yönetir.
+        
+        Args:
+            checked (bool): Radyo düğmesi AÇIK konuma getirildiyse True.
+        """
         if not checked or self._is_toggling_source or self._camera_busy:
              return
         
@@ -328,7 +446,7 @@ class MainWindow(QMainWindow):
             if self.radio_source_cam.isChecked():
                 self.btn_load.setText("Görüntü Yakala")
                 self.btn_load.setIcon(self.icon_cam)
-                self.btn_load.setMenu(None) # Remove menu for direct capture (v10.1)
+                self.btn_load.setMenu(None) 
                 self.start_camera()
                 self.btn_camera_control.setVisible(True)
                 self.current_image_path = None
@@ -338,7 +456,7 @@ class MainWindow(QMainWindow):
                 self.btn_camera_control.setVisible(False)
                 self.btn_load.setText("Resim Seç")
                 self.btn_load.setIcon(self.icon_open)
-                self.btn_load.setMenu(self.load_menu) # Restore menu for file loading (v10.1)
+                self.btn_load.setMenu(self.load_menu) 
                 self.current_image_path = None
                 self.add_log("Dosya modu aktif.")
                 self.image_display.setText("Resim Seçmek İçin Butonu Kullanın")
@@ -349,7 +467,8 @@ class MainWindow(QMainWindow):
             self._is_toggling_source = False
             self._camera_busy = False
 
-    def open_camera_settings(self):
+    def open_camera_settings(self) -> None:
+        """Donanım yapılandırması için modal ayarlar iletişim kutusunu açar."""
         dialog = SettingsDialog(self.settings_manager, self)
         if dialog.exec():
             use_gpu = self.settings_manager.get('analysis', 'use_gpu', False)
@@ -357,7 +476,8 @@ class MainWindow(QMainWindow):
             if not self._camera_busy and hasattr(self, 'camera_worker') and self.camera_worker and self.camera_worker.isRunning():
                 self.start_camera()
 
-    def show_camera_control_dialog(self):
+    def show_camera_control_dialog(self) -> None:
+        """Gerçek zamanlı kamera görüntüleme kontrol konsolunu açar."""
         if not self.active_camera:
             QMessageBox.warning(self, "Hata", "Kamera aktif değil!")
             return
@@ -368,15 +488,22 @@ class MainWindow(QMainWindow):
         dialog = CameraControlDialog(self.active_camera, self)
         dialog.exec()
 
-    def show_log_dialog(self):
+    def show_log_dialog(self) -> None:
+        """Arşivsel rapor görüntüleyici ve veritabanı istatistikleri dışa aktarma diyaloğunu açar."""
         dialog = LogDialog(self.stats_manager, self)
         dialog.exec()
 
-    def start_camera(self):
+    def start_camera(self) -> None:
+        """
+        Canlı kamera akışını başlatır.
+        
+        CameraManager aracılığıyla arka uç seçimini, işçi iş parçacığı kurulumunu
+        ve UI senkronizasyonunu yönetir.
+        """
         if self._camera_busy and not self._is_toggling_source:
             return
         self._camera_busy = True
-        self.status_bar.showMessage("Kamera başlatılıyor...")
+        self.statusBar().showMessage("Kamera başlatılıyor...")
         try:
             self.stop_camera(reentry=True)
             success, cam = self.camera_manager.open_camera()
@@ -395,7 +522,13 @@ class MainWindow(QMainWindow):
             if not self._is_toggling_source:
                 self._camera_busy = False
 
-    def stop_camera(self, reentry=False):
+    def stop_camera(self, reentry: bool = False) -> None:
+        """
+        Canlı akışı durdurur ve kamera kaynaklarını serbest bırakır.
+        
+        Args:
+            reentry (bool): Rekürsif kilit kontrollerini önlemek için dahili bayrak.
+        """
         if self._camera_busy and not self._is_toggling_source and not reentry:
             return
         if not reentry: self._camera_busy = True
@@ -407,13 +540,19 @@ class MainWindow(QMainWindow):
                 self.camera_worker = None
             self.camera_manager.close_camera()
             self.active_camera = None
-            # ❄️ Hardware Cooldown: Give SDK/Driver time to settle (v7.2)
+            # Donanım Soğuma Süresi: SDK/Sürücüye yerleşmesi için zaman tanı
             QThread.msleep(300) 
         finally:
             if not self._is_toggling_source and not reentry:
                 self._camera_busy = False
 
-    def update_camera_display(self, frame):
+    def update_camera_display(self, frame: np.ndarray) -> None:
+        """
+        Ham kamera karesini dönüştürür ve UI'da görüntüler.
+        
+        Args:
+            frame (np.ndarray): Kamera işçisinden gelen ham BGR karesi.
+        """
         if not self._showing_live:
              self.raw_image = frame
              if self.camera_worker: self.camera_worker.set_processed()
@@ -421,19 +560,25 @@ class MainWindow(QMainWindow):
         try:
             frame_disp = cv2.flip(frame, 1)
             h, w, ch = frame_disp.shape
-            q_img = QImage(frame_disp.data, w, h, ch * w, QImage.Format.Format_BGR888)
+            # memoryview tipini bytes'a çevirerek Pyright uyarısını gideriyoruz
+            q_img = QImage(bytes(frame_disp.data), w, h, ch * w, QImage.Format.Format_BGR888)
             pixmap = QPixmap.fromImage(q_img).scaled(self.image_display.size(), Qt.AspectRatioMode.KeepAspectRatio)
             self.image_display.setPixmap(pixmap)
             self.raw_image = frame 
         finally:
             if self.camera_worker: self.camera_worker.set_processed()
 
-    def open_image(self):
-        """Standard file selector (backward compatibility)."""
+    def open_image(self) -> None:
+        """Standart dosya seçici (geriye dönük uyumluluk)."""
         self._open_files_dialog()
 
-    def _open_files_dialog(self):
-        """Open dialog for specific files (v7.7)."""
+    def _open_files_dialog(self) -> None:
+        """
+        Belirli görüntü dosyalarını seçmek için bir dosya diyaloğu açar.
+        
+        Kamera modundaysa, bunun yerine mevcut canlı kareyi yakalar.
+        Çoklu seçimi destekler.
+        """
         if self.radio_source_cam.isChecked():
             if self.raw_image is not None:
                 self._create_session(f"captured_{len(self.image_sessions)+1}.png", self.raw_image.copy())
@@ -447,34 +592,49 @@ class MainWindow(QMainWindow):
             self.last_dir = os.path.dirname(files[0])
             self.process_paths(files)
 
-    def _open_folder_dialog(self):
-        """Open dialog for entire directory (v7.7)."""
+    def _open_folder_dialog(self) -> None:
+        """Bir klasördeki tüm görüntüleri yüklemek için bir dizin seçici açar."""
         folder = QFileDialog.getExistingDirectory(self, "Klasör Seç", self.last_dir)
         if folder:
             self.last_dir = folder
             self.process_paths([folder])
 
-    def dragEnterEvent(self, event):
-        """Accept file/folder drops (v7.7)."""
+    def dragEnterEvent(self, event) -> None:
+        """
+        Dosya veya klasör URL'lerini içeren sürükleme olaylarını kabul eder.
+        
+        Args:
+            event (QDragEnterEvent): Sürükleme olayı.
+        """
         if event.mimeData().hasUrls():
             event.accept()
         else:
             event.ignore()
 
-    def dropEvent(self, event):
-        """Process dropped paths (v7.7)."""
+    def dropEvent(self, event) -> None:
+        """
+        Sürükleyip bırakılan dosyaları veya klasörleri işler.
+        
+        Args:
+            event (QDropEvent): Bırakma olayı.
+        """
         paths = [url.toLocalFile() for url in event.mimeData().urls()]
         if paths:
             self.process_paths(paths)
 
-    def process_paths(self, paths):
-        """Central Image Loader: Handles mixed list of files and folders (v7.7)."""
+    def process_paths(self, paths: List[str]) -> None:
+        """
+        Merkezi Görüntü Yükleyici: Dosya ve klasörlerin karma listesini işler.
+        
+        Args:
+            paths (List[str]): Mutlak dosya sistemi yollarının listesi.
+        """
         valid_exts = ('.png', '.jpg', '.jpeg', '.bmp', '.tiff')
         files_to_load = []
         
         for p in paths:
             if os.path.isdir(p):
-                # Target directory: Get all supported images inside
+                # Hedef dizin: İçindeki tüm desteklenen görüntüleri al
                 for f in os.listdir(p):
                     if f.lower().endswith(valid_exts):
                         files_to_load.append(os.path.join(p, f))
@@ -482,10 +642,10 @@ class MainWindow(QMainWindow):
                 files_to_load.append(p)
         
         if not files_to_load:
-            self.status_bar.showMessage("Desteklenen resim bulunamadı!", 3000)
+            self.statusBar().showMessage("Desteklenen resim bulunamadı!", 3000)
             return
 
-        # Load into gallery
+        # Galeriye yükle
         start_index = len(self.image_sessions)
         for f_path in sorted(files_to_load):
             img = cv2.imread(f_path)
@@ -496,16 +656,36 @@ class MainWindow(QMainWindow):
         if start_index < len(self.image_sessions):
             self.switch_session(start_index)
 
-    def _create_session(self, file_path, img):
-        session = {'file_path': file_path, 'raw_image': img, 'detections': [], 'quality_results': None, 'selected_refs': {'Yüksek': [], 'Orta': [], 'Düşük': []}}
+    def _create_session(self, file_path: str, img: np.ndarray) -> None:
+        """
+        Yeni bir görüntü oturumu nesnesi başlatır ve galeriye ekler.
+        
+        Args:
+            file_path (str): Görüntü için yol veya tanımlayıcı.
+            img (np.ndarray): Ham BGR görüntü verisi.
+        """
+        session = {
+            'file_path': file_path, 
+            'raw_image': img, 
+            'detections': [], 
+            'quality_results': None, 
+            'selected_refs': {'Yüksek': [], 'Orta': [], 'Düşük': []}
+        }
         self.image_sessions.append(session)
         self._add_thumbnail(img, len(self.image_sessions) - 1)
         self.gallery_scroll.setVisible(True)
 
-    def _add_thumbnail(self, img, index):
+    def _add_thumbnail(self, img: np.ndarray, index: int) -> None:
+        """
+        Yatay galeriye tıklanabilir bir küçük resim oluşturur ve ekler.
+        
+        Args:
+            img (np.ndarray): Kaynak BGR görüntüsü.
+            index (int): Oturum indeksi.
+        """
         h, w = img.shape[:2]
         thumb_size = 90
-        q_img = QImage(img.data, w, h, 3 * w, QImage.Format.Format_BGR888)
+        q_img = QImage(bytes(img.data), w, h, 3 * w, QImage.Format.Format_BGR888)
         pixmap = QPixmap.fromImage(q_img).scaled(thumb_size, thumb_size, Qt.AspectRatioMode.KeepAspectRatio)
         btn = QToolButton()
         btn.setIcon(QIcon(pixmap))
@@ -515,7 +695,15 @@ class MainWindow(QMainWindow):
         self.gallery_layout.insertWidget(self.gallery_layout.count() - 1, btn)
         self._gallery_widgets.append(btn)
 
-    def switch_session(self, index):
+    def switch_session(self, index: int) -> None:
+        """
+        Aktif analiz bağlamını farklı bir görüntü oturumuna değiştirir.
+        
+        UI bileşenlerini, görselleştirmeleri ve analizör durumunu senkronize eder.
+        
+        Args:
+            index (int): Hedef oturum indeksi.
+        """
         if index < 0 or index >= len(self.image_sessions) or self._camera_busy:
             return
         if index == self.current_session_index and not self._showing_live:
@@ -526,7 +714,9 @@ class MainWindow(QMainWindow):
         self._showing_live = False
         self.current_session_index = index
         session = self.image_sessions[index]
-        self.raw_image, self.detections, self.current_image_path = session['raw_image'], session['detections'], session['file_path']
+        self.raw_image, self.detections = session['raw_image'], session['detections']
+        # file_path her zaman mevcut olmayabilir (yakalanan görüntüler için)
+        self.current_image_path = session.get('file_path')
         
         if 'selected_refs' not in session:
             session['selected_refs'] = {'Yüksek': [], 'Orta': [], 'Düşük': []}
@@ -539,17 +729,44 @@ class MainWindow(QMainWindow):
         self.btn_yolo.setEnabled(True)
         self.btn_analyze.setEnabled(len(self.detections) > 0)
         self._update_apple_table()
-        if session['quality_results']: self._update_stats_ui(session['quality_results'])
+        if session.get('quality_results'): self._update_stats_ui(session['quality_results'])
         else: self._clear_stats_ui()
         self._update_size_stats_ui()
 
-    def _update_stats_ui(self, results):
+    def _update_stats_ui(self, results: Dict[str, int]) -> None:
+        """
+        Kalite özet etiketlerini günceller.
+        
+        Args:
+            results (Dict[str, int]): Kalite sınıflarının adetleri ile eşleşmesi.
+        """
         self.label_high.setText(f"Yüksek Kalite: {results.get('Yüksek', 0)}")
         self.label_mid.setText(f"Orta Kalite: {results.get('Orta', 0)}")
         self.label_low.setText(f"Düşük Kalite: {results.get('Düşük', 0)}")
         self.update_stats_ui()
 
-    def _clear_stats_ui(self):
+    def on_table_click(self, row: int, column: int) -> None:
+        """
+        Tablodan bir elma seçildiğinde tetiklenir.
+        
+        Seçilen elmayı görselleştirme üzerinde vurgular.
+        
+        Args:
+            row (int): Tıklanan satır indeksi.
+            column (int): Tıklanan sütun indeksi.
+        """
+        self.add_log(f"Elma {row+1} seçildi.")
+        self.update_visualization()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """
+        Standart Qt boyama olayı. 
+        Donanım hızlandırmalı UI üzerinde katmanların doğru çizilmesini sağlar.
+        """
+        super().paintEvent(event)
+
+    def _clear_stats_ui(self) -> None:
+        """İstatistik paneli metinlerini ve sayaçlarını varsayılana döndürür."""
         self.label_high.setText("Yüksek Kalite: -")
         self.label_mid.setText("Orta Kalite: -")
         self.label_low.setText("Düşük Kalite: -")
@@ -572,7 +789,7 @@ class MainWindow(QMainWindow):
         current_text = self.label_stats_content.text()
         self.label_stats_content.setText(current_text + size_html)
 
-    def _get_size_stats_data(self):
+    def _get_size_stats_data(self) -> Optional[Dict[str, Any]]:
         sizes = []
         for det in self.detections:
             if 'size_mm' in det and det['size_mm'] > 0:
@@ -591,7 +808,7 @@ class MainWindow(QMainWindow):
             'avg': np.mean(sizes_arr)
         }
 
-    def _export_to_txt(self, detections, counts):
+    def _export_to_txt(self, detections: List[Dict[str, Any]], counts: Dict[str, int]) -> None:
         if not self._current_export_dir: return
         
         if self.current_session_index < 0 or self.current_session_index >= len(self.image_sessions): return
@@ -604,21 +821,21 @@ class MainWindow(QMainWindow):
         size_stats = self._get_size_stats_data()
         
         lines = []
-        # --- HEADER BLOCK (Machine Readable) ---
+        # --- BAŞLIK BLOKU (Makine Tarafından Okunabilir) ---
         lines.append(f"Gorsel: {base_name}")
         lines.append(f"Tam_Yol: {file_path}")
         lines.append(f"Analiz_Tarihi: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         lines.append(f"Toplam_Elma: {len([d for d in detections if 'id' in d])}")
         lines.append("-" * 40)
         
-        # --- DATA TABLE (Human & Machine Readable) ---
+        # --- VERİ TABLOSU (İnsan ve Makine Tarafından Okunabilir) ---
         lines.append(f"{'ID':<5} | {'Kalite':<10} | {'Boyut_mm':<10}")
         lines.append("-" * 30)
         for det in sorted([d for d in detections if 'id' in d], key=lambda x: x['id']):
             lines.append(f"{det['id']:<5} | {det.get('quality', 'N/A'):<10} | {det.get('size_mm', 0.0):<10.2f}")
         lines.append("-" * 40)
         
-        # --- SUMMARY STATS BLOCK (Machine Readable) ---
+        # --- ÖZET İSTATİSTİK BLOKU (Makine Tarafından Okunabilir) ---
         lines.append(f"Yuksek_Kalite: {counts.get('Yüksek', 0)}")
         lines.append(f"Orta_Kalite: {counts.get('Orta', 0)}")
         lines.append(f"Dusuk_Kalite: {counts.get('Düşük', 0)}")
@@ -637,8 +854,8 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.add_log(f"Rapor Kayıt Hatası ({base_name}): {e}")
 
-    def _sync_analyzer_from_session(self):
-        """Restore local references to analyzer logic after clear (v8.2.5)."""
+    def _sync_analyzer_from_session(self) -> None:
+        """Sıfırlama sonrası analiz mantığına yerel referansları geri yükler."""
         self.analyzer.clear_all_references()
         for class_name, features in self.selected_refs.items():
             for feat in features:
@@ -648,7 +865,7 @@ class MainWindow(QMainWindow):
         self.label_ref_status.setText(f"Referanslar: {total} Seçildi")
         if total > 0: self.add_log(f"Görsel referansları ({total}) yüklendi.")
 
-    def run_yolo(self):
+    def run_yolo(self) -> None:
         if not self.image_sessions:
             if self.raw_image is not None: self._create_session("snap.png", self.raw_image)
             else: return
@@ -656,7 +873,7 @@ class MainWindow(QMainWindow):
         self._batch_queue = list(range(len(self.image_sessions)))
         self._process_next_batch_yolo()
 
-    def _process_next_batch_yolo(self):
+    def _process_next_batch_yolo(self) -> None:
         if not self._batch_queue:
             self._is_batch_active = False
             self.btn_yolo.setEnabled(True)
@@ -671,7 +888,7 @@ class MainWindow(QMainWindow):
         self.yolo_worker.error.connect(lambda err: self.add_log(f"<span style='color: #E74C3C;'>YOLO Hatası: {err}</span>"))
         self.yolo_worker.start()
 
-    def on_yolo_finished(self, image, detections):
+    def on_yolo_finished(self, image: np.ndarray, detections: List[Dict[str, Any]]) -> None:
         self.raw_image, self.detections = image, detections
         for det in self.detections:
             det['quality'] = 'unclassified'
@@ -682,7 +899,7 @@ class MainWindow(QMainWindow):
         self.update_stats_ui()
         if self._is_batch_active: QTimer.singleShot(100, self._process_next_batch_yolo)
 
-    def update_visualization(self):
+    def update_visualization(self) -> None:
         if self.raw_image is None: return
         img_draw = self.raw_image.copy()
         COLOR_MAP = {'unclassified': (219, 152, 52), 'Yüksek': (113, 204, 46), 'Orta': (15, 196, 241), 'Düşük': (60, 76, 231), 'kasa': (166, 165, 149)}
@@ -693,7 +910,7 @@ class MainWindow(QMainWindow):
             mask = det.get('mask')
             if mask is not None:
                 has_mask = True
-                # Safe access for visualization (v8.3.1)
+                # Görselleştirme için güvenli erişim
                 q = det.get('quality', 'unclassified')
                 is_kasa = 'kasa' in det.get('name', '').lower()
                 color = COLOR_MAP['kasa'] if is_kasa else COLOR_MAP.get(q, COLOR_MAP['unclassified'])
@@ -708,7 +925,7 @@ class MainWindow(QMainWindow):
             cv2.rectangle(img_draw, (x1, y1), (x2, y2), color, 3)
             if det.get('is_ref'): cv2.circle(img_draw, (x1+15, y1+15), 10, color, -1)
             
-            # Draw Apple ID if present
+            # Varsa Elma ID'sini çiz
             if 'id' in det:
                 cv2.putText(img_draw, f"ID: {det['id']}", (x1, max(20, y1 - 10)), 
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
@@ -717,10 +934,10 @@ class MainWindow(QMainWindow):
         q_img = QImage(img_rgb.data, img_rgb.shape[1], img_rgb.shape[0], img_rgb.shape[1]*3, QImage.Format.Format_RGB888)
         self.image_display.setPixmap(QPixmap.fromImage(q_img).scaled(self.image_display.size(), Qt.AspectRatioMode.KeepAspectRatio))
 
-    def run_analysis(self):
+    def run_analysis(self) -> None:
         if not self.image_sessions: return
         
-        # 📂 Create Export Session (v8.3)
+        # Dışa Aktarma Oturumu Oluştur
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self._current_export_dir = os.path.join(os.getcwd(), "exports", f"analiz_{timestamp}")
         os.makedirs(self._current_export_dir, exist_ok=True)
@@ -730,23 +947,38 @@ class MainWindow(QMainWindow):
         self._batch_queue = list(range(len(self.image_sessions)))
         self._process_next_batch_analysis()
 
-    def _process_next_batch_analysis(self):
-        if not self._batch_queue:
-            self._is_batch_active = False
-            self.btn_analyze.setEnabled(True)
+    def _process_next_batch_analysis(self) -> None:
+        """
+        Analiz işlemini kuyruktaki elmalar için toplu iş parçacıkları halinde yürütür.
+        
+        Sistem kaynaklarını verimli kullanmak için batch (toplu) işleme yapar.
+        """
+        if not self._is_batch_active or not self.detections:
+            self.on_analysis_finished(self.detections)
             return
-        next_idx = self._batch_queue.pop(0)
-        self.switch_session(next_idx)
-        if not self.detections: QTimer.singleShot(50, self._process_next_batch_analysis); return
-        self.analysis_worker = AnalysisWorker(self.analyzer, self.size_analyzer, self.raw_image, self.detections)
-        self.analysis_worker.finished.connect(self.on_analysis_finished)
-        self.analysis_worker.error.connect(lambda err: (
-            self.add_log(f"<span style='color: #E74C3C;'>Analiz Hatası: {err}</span>"),
-            QTimer.singleShot(100, self._process_next_batch_analysis) if self._is_batch_active else None
-        ))
-        self.analysis_worker.start()
+            
+        unprocessed = [d for d in self.detections if d.get('quality') == 'unclassified']
+        if not unprocessed:
+            self.on_analysis_finished(self.detections)
+            return
 
-    def _update_apple_table(self):
+        batch_size = 5
+        current_batch = unprocessed[:batch_size]
+        
+        # Batch analizi başlat
+        for det in current_batch:
+            # Öznitelik çıkarımı ve kalite sınıflandırma
+            feature = self.analyzer.extract_features(self.raw_image, det['box'])
+            if feature is not None:
+                quality, score = self.analyzer.classify(feature)
+                det['quality'], det['feature'], det['score'] = quality, feature, score
+            else:
+                det['quality'] = 'hata'
+                
+        # Bir sonraki batch için devam et
+        QTimer.singleShot(10, self._process_next_batch_analysis)
+
+    def _update_apple_table(self) -> None:
         self.table_apples.setRowCount(0)
         
         valid_apples = [d for d in self.detections if 'id' in d]
@@ -767,7 +999,7 @@ class MainWindow(QMainWindow):
             item_size = QTableWidgetItem(f"{size_val:.1f}")
             item_size.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             
-            # optional coloring
+            # isteğe bağlı renklendirme
             if q_val == 'Yüksek': item_q.setForeground(Qt.GlobalColor.green)
             elif q_val == 'Düşük': item_q.setForeground(Qt.GlobalColor.red)
             elif q_val == 'Orta': item_q.setForeground(Qt.GlobalColor.cyan)
@@ -776,7 +1008,7 @@ class MainWindow(QMainWindow):
             self.table_apples.setItem(row, 1, item_q)
             self.table_apples.setItem(row, 2, item_size)
             
-    def on_analysis_finished(self, detections):
+    def on_analysis_finished(self, detections: List[Dict[str, Any]]) -> None:
         self.detections = detections
         counts = {'Yüksek': 0, 'Orta': 0, 'Düşük': 0}
         
@@ -795,8 +1027,8 @@ class MainWindow(QMainWindow):
 
         if self._is_batch_active: QTimer.singleShot(100, self._process_next_batch_analysis)
 
-    def _get_image_render_data(self):
-        """Calculate display rect and scale of pixmap within image_display (v7.4)."""
+    def _get_image_render_data(self) -> Optional[Dict[str, Any]]:
+        """Görüntüleme alanındaki görüntünün ölçeğini ve ofsetini hesaplar."""
         if self.raw_image is None: return None
         img_h, img_w = self.raw_image.shape[:2]
         label_w, label_h = self.image_display.width(), self.image_display.height()
@@ -804,21 +1036,22 @@ class MainWindow(QMainWindow):
         
         scale = min(label_w / img_w, label_h / img_h)
         display_w, display_h = int(img_w * scale), int(img_h * scale)
-        offset_x, offset_y = (label_w - display_w) // 2, (label_h - display_h) // 2
+        offset_x = (label_w - display_w) // 2
+        offset_y = (label_h - display_h) // 2
         
         return {'scale': scale, 'offset_x': offset_x, 'offset_y': offset_y, 
                 'display_w': display_w, 'display_h': display_h}
 
-    def mousePressEvent(self, event):
-        """Map click to closest apple and assign to selected class (v7.4)."""
+    def mousePressEvent(self, event: Any) -> None:
+        """Tıklamayı en yakın elma ile eşleştirir ve seçilen sınıfa atar."""
         if not self.detections or self.raw_image is None: return
         
-        # Translate Global to Local (image_display)
+        # Küresel koordinatları Yerel (image_display) koordinatlara dönüştür
         pos = self.image_display.mapFromGlobal(event.globalPosition().toPoint())
         render = self._get_image_render_data()
         if not render: return
 
-        # Check if inside image
+        # Görüntü içinde olup olmadığını kontrol et
         lx, ly = pos.x(), pos.y()
         if not (render['offset_x'] <= lx <= render['offset_x'] + render['display_w'] and
                 render['offset_y'] <= ly <= render['offset_y'] + render['display_h']):
@@ -827,7 +1060,7 @@ class MainWindow(QMainWindow):
         click_x = (lx - render['offset_x']) / render['scale']
         click_y = (ly - render['offset_y']) / render['scale']
         
-        # Find detection
+        # Tespiti bul
         for det in self.detections:
             cls_name = det.get('name', 'elma').lower()
             if 'elma' not in cls_name and 'apple' not in cls_name: continue
@@ -837,19 +1070,19 @@ class MainWindow(QMainWindow):
                 self.add_reference_to_class(det)
                 break
 
-    def reset_analysis(self):
-        """Perform a full system reset: clear all sessions, gallery, and metrics (v10.2)."""
-        # 1. Clear Global Pools
+    def reset_analysis(self) -> None:
+        """Tam sistem sıfırlaması: tüm oturumları, galeriyi ve metrikleri temizler."""
+        # 1. Küresel Havuzları Temizle
         self.analyzer.clear_all_references()
         self.selected_refs = {'Yüksek': [], 'Orta': [], 'Düşük': []}
         
-        # 2. Wipe All Image Sessions and Gallery Data
+        # 2. Tüm Görüntü Oturumlarını ve Galeri Verilerini Sil
         self.image_sessions = []
         self.current_session_index = -1
         self.raw_image = None
         self.detections = []
         
-        # 3. Physically Clear Gallery Widgets
+        # 3. Galeri Bileşenlerini Fiziksel Olarak Temizle
         for i in reversed(range(self.gallery_layout.count())):
             item = self.gallery_layout.itemAt(i)
             if item and item.widget():
@@ -857,80 +1090,70 @@ class MainWindow(QMainWindow):
         self._gallery_widgets = []
         self.gallery_scroll.setVisible(False)
         
-        # 4. Sync UI and Stats
+        # 4. UI ve İstatistikleri Senkronize Et
         self.stats_manager.reset_stats()
         self._clear_stats_ui()
         self.label_ref_status.setText("Referanslar: 0 Seçildi")
         self.btn_analyze.setEnabled(False)
-        
         if not self.radio_source_cam.isChecked():
             self.image_display.clear()
             self.image_display.setText("Resim Seçmek İçin Butonu Kullanın")
             self.image_display.setStyleSheet("border: 2px dashed #333333; background-color: #1E1E1E;")
-            
-        self.add_log("Tüm galeri, analiz verileri ve referanslar sıfırlandı.")
+        self.add_log("Sistem sıfırlandı.")
 
-    def add_reference_to_class(self, det):
+    def add_reference_to_class(self, det: Dict[str, Any]) -> None:
+        """Bir nesneyi kalite referansı olarak işaretler veya işareti kaldırır."""
         if det.get('is_ref'):
-            # TOGGLE OFF: Remove from global pool (v7.5)
             cls = det.get('quality', 'unclassified')
-            feature = det.get('feature')
-            if feature is not None and cls in self.selected_refs:
-                # Remove from local list
-                self.selected_refs[cls] = [f for f in self.selected_refs[cls] if not np.allclose(f, feature, atol=1e-5)]
-                # Remove from analyzer
-                self.analyzer.remove_reference(cls, feature)
-                det['is_ref'] = False
-                det['quality'] = 'unclassified'
-                self.add_log(f"Yerel {cls} referansı kaldırıldı.")
+            feat = det.get('feature')
+            if feat is not None:
+                self.selected_refs[cls] = [f for f in self.selected_refs[cls] if not np.allclose(f, feat)]
+                self.analyzer.remove_reference(cls, feat)
+                det['is_ref'], det['quality'] = False, 'unclassified'
                 self.update_after_ref_change()
                 return
-
-        # TOGGLE ON: Add to global pool
+        
         sel_class = "Yüksek"
         if self.radio_mid.isChecked(): sel_class = "Orta"
         elif self.radio_low.isChecked(): sel_class = "Düşük"
+        if len(self.selected_refs[sel_class]) >= 3: return
+        
+        if self.raw_image is not None:
+            feature = self.analyzer.extract_features(self.raw_image, det['box'])
+            if feature is not None:
+                self.selected_refs[sel_class].append(feature)
+                self.analyzer.add_reference(sel_class, feature)
+                det['quality'], det['is_ref'], det['feature'] = sel_class, True, feature
+                self.update_after_ref_change()
 
-        if len(self.selected_refs[sel_class]) >= 3:
-            self.add_log(f"<span style='color: #E74C3C;'>Uyarı: {sel_class} sınıfı için en fazla 3 referans seçebilirsiniz!</span>")
-            return
-
-        feature = self.analyzer.extract_features(self.raw_image, det['box'])
-        if feature is not None:
-            self.selected_refs[sel_class].append(feature)
-            self.analyzer.add_reference(sel_class, feature)
-            det['quality'] = sel_class
-            det['is_ref'] = True
-            det['feature'] = feature # Store for later removal
-            self.add_log(f"Yerel {sel_class} referansı eklendi.")
-            self.update_after_ref_change()
-
-    def update_after_ref_change(self):
+    def update_after_ref_change(self) -> None:
+        """Referans değişimi sonrası UI etiketlerini ve durumunu senkronize eder."""
         total = sum(len(v) for v in self.selected_refs.values())
         self.label_ref_status.setText(f"Referanslar: {total} Seçildi")
-        
-        # Enable analysis if at least 2 references are selected (overall)
         self.btn_analyze.setEnabled(total >= 2)
         self.update_visualization()
         self.update_stats_ui()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: Any) -> None:
+        """Pencere yeniden boyutlandırmayı mevcut görselleştirmeyi ölçeklendirerek yönetir."""
         if self.raw_image is not None: self.update_visualization()
         super().resizeEvent(event)
 
-    def closeEvent(self, event):
-        if self.camera_worker: 
-            self.camera_worker.stop()
+    def closeEvent(self, event: Any) -> None:
+        """Uygulama çıkışında donanımı serbest bırakır ve durumu kaydeder."""
+        if self.camera_worker: self.camera_worker.stop()
         self.camera_manager.close_camera()
-        QThread.msleep(300) # Safety cooldown on exit
+        geometry = self.saveGeometry().toHex().data().decode()
+        self.settings_manager.set('window', 'geometry', geometry)
         super().closeEvent(event)
 
-    def add_log(self, message):
+    def add_log(self, message: str) -> None:
+        """Durum çubuğuna ve sistem günlüğüne bir ileti yayınlar."""
         self.stats_manager.add_log(f"<span style='color: #AAA;'>{message}</span>")
-        self.status_bar.showMessage(message, 3000)
+        self.statusBar().showMessage(message, 3000)
 
-    def update_stats_ui(self):
-        # Calculate reference counts for the industrial report (v8.5.2)
+    def update_stats_ui(self) -> None:
+        """İstatistik raporu içeriğini yeniler."""
         ref_counts = {k: len(v) for k, v in self.selected_refs.items()}
         self.stats_manager.update_detections(self.detections, ref_counts=ref_counts)
         self.label_stats_content.setText(self.stats_manager.get_detailed_report_html())

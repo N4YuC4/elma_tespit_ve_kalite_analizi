@@ -2,11 +2,27 @@ import os
 import cv2
 import numpy as np
 from ultralytics import YOLO
+from typing import Union, Tuple, List, Dict, Optional, Any
 
 class YoloPredictor:
-    def __init__(self, model_path=None, use_gpu=False):
+    """
+    Ultralytics YOLO segmentasyon modeli için sarmalayıcı (wrapper) sınıfı.
+    
+    Model yükleme, donanım hızlandırma yapılandırması (CPU/GPU) ve 
+    elma ile referans kasalar için tespit/maske çıkarma işlemlerini yönetir.
+    """
+    def __init__(self, model_path: Optional[str] = None, use_gpu: bool = False) -> None:
+        """
+        YOLO tahmincisini başlatır.
+        
+        Args:
+            model_path (str, optional): .pt model dosyasının yolu. 
+                Varsayılan: 'models/best.pt'.
+            use_gpu (bool): CUDA hızlandırmasının kullanılıp kullanılmayacağı. 
+                Varsayılan: False.
+        """
         if model_path is None:
-            # Default path relative to project root
+            # Proje kök dizinine göre varsayılan yol
             model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'models', 'best.pt')
         
         self.model_path = model_path
@@ -22,18 +38,31 @@ class YoloPredictor:
         else:
             print(f"Hata: Model dosyası bulunamadı: {self.model_path}")
 
-    def detect_apples(self, image_data):
+    def detect_apples(self, image_data: Union[str, np.ndarray]) -> Tuple[Optional[np.ndarray], List[Dict[str, Any]]]:
         """
-        Perform inference and return original image + detection results.
-        Supports both image paths (string) and numpy arrays (directly from camera).
+        Elmaları ve kasaları tespit etmek için AI çıkarımı yapar.
+        
+        Algoritma:
+        1. Cihazı hazırlar (CPU veya CUDA).
+        2. Görüntüyü yoldan yükler veya ham piksel verisini kullanır.
+        3. 0.81 güven eşiği ile çıkarım yapar.
+        4. Sınırlayıcı kutuları ve segmentasyon maskelerini çıkarır.
+        
+        Args:
+            image_data (Union[str, np.ndarray]): Dosya yolu veya BGR görüntü dizisi.
+            
+        Returns:
+            Tuple: (islenmis_goruntu, tespitler)
+                islenmis_goruntu (np.ndarray): Yüklenen BGR görüntüsü.
+                tespitler (List[Dict]): Tespit edilen nesne sözlükleri listesi.
         """
         if self.model is None:
             return None, []
 
-        # Determine processing device
+        # İşleme cihazını belirle
         device = 'cuda' if self.use_gpu else 'cpu'
         
-        # Load image if a path is provided, else use the raw frame
+        # Yol sağlandıysa görüntüyü yükle, aksi takdirde ham kareyi kullan
         if isinstance(image_data, str):
             image = cv2.imread(image_data)
         else:
@@ -43,7 +72,7 @@ class YoloPredictor:
             return None, []
 
         try:
-            # Set confidence threshold to 0.81 for industrial precision (v11.9)
+            # Endüstriyel hassasiyet için güven eşiğini 0.81 olarak ayarla
             results = self.model(image, device=device, conf=0.81)
         except Exception as e:
             if self.use_gpu:
@@ -62,7 +91,7 @@ class YoloPredictor:
                 cls_id = int(box.cls)
                 cls_name = self.model.names[cls_id].lower()
                 
-                # Detect both apples and crates
+                # Hem elmaları hem de kasaları tespit et
                 if any(kw in cls_name for kw in ['elma', 'apple', 'kasa', 'crate']) or cls_id in [0, 1]:
                     det_info = {
                         'box': box.xyxy[0].tolist(), # [x1, y1, x2, y2]
@@ -71,14 +100,20 @@ class YoloPredictor:
                         'name': cls_name
                     }
                     
-                    # Add mask if available (segmentation models)
+                    # Varsa maskeyi ekle (segmentasyon modelleri için)
                     if result.masks is not None:
-                        # Extract polygon for this specific detection
+                        # Bu spesifik tespit için poligonu çıkar
                         det_info['mask'] = result.masks.xy[i].astype(np.int32)
                     
                     detections.append(det_info)
         
         return image, detections
 
-def get_predictor():
+def get_predictor() -> YoloPredictor:
+    """
+    Varsayılan bir YOLO tahminci örneği almak için fabrika fonksiyonu.
+    
+    Returns:
+        YoloPredictor: Başlatılmış tahminci.
+    """
     return YoloPredictor()

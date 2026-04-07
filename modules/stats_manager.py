@@ -1,14 +1,28 @@
 from datetime import datetime
 import numpy as np
+from typing import Optional, List, Dict, Any, Tuple
 
 class StatsManager:
-    def __init__(self):
-        self.logs = []
+    """
+    Analiz sistemi için istatistiksel toplama ve rapor oluşturma işlemlerini yönetir.
+    
+    Nesne sayılarını, kalite dağılımlarını takip eder ve endüstriyel standartlarda 
+    işlenebilir raporlar oluşturmak için gelişmiş metrikleri 
+    (standart sapma, homojenlik, LAB ortalamaları) hesaplar.
+    """
+    def __init__(self) -> None:
+        """Yöneticiyi başlatır ve tüm sayaçları sıfırlar."""
+        self.logs: List[str] = []
         self.reset_stats()
 
-    def reset_stats(self):
-        """Zero out counters and metrics (v8.5)."""
-        self.current_stats = {
+    def reset_stats(self) -> None:
+        """
+        Tüm sayaçları sıfırlar ve birikmiş sınıf metriklerini temizler.
+        
+        Raporların güncelliğini sağlamak ve farklı partiler arasında veri sızıntısını 
+        önlemek için her görsel analizinin başında çağrılır.
+        """
+        self.current_stats: Dict[str, int] = {
             'total_apples': 0,
             'total_crates': 0,
             'Yüksek': 0,
@@ -16,24 +30,34 @@ class StatsManager:
             'Düşük': 0,
             'unclassified': 0
         }
-        self.metrics = {
+        self.metrics: Dict[str, Dict[str, Any]] = {
             'Yüksek': {'scores': [], 'labs': [], 'refs': 0},
             'Orta': {'scores': [], 'labs': [], 'refs': 0},
             'Düşük': {'scores': [], 'labs': [], 'refs': 0}
         }
 
-    def update_detections(self, detections, ref_counts=None):
-        """Update counts and scientific metrics (v8.5)."""
+    def update_detections(self, detections: List[Dict[str, Any]], ref_counts: Optional[Dict[str, int]] = None) -> None:
+        """
+        Son tahmin ve analiz geçişinden elde edilen sonuçları toplar.
+        
+        Elma ve kasa sayılarını günceller ve ayrıntılı görsel istatistikler için 
+        kalite sınıflandırma sonuçlarını gruplandırır.
+        
+        Args:
+            detections (List[Dict[str, Any]]): Tahmin motorundan gelen tespit sözlükleri listesi.
+            ref_counts (Dict[str, int], optional): Kalite etiketlerinin havuzdaki mevcut 
+                referans örnek sayılarıyla eşleşmesi.
+        """
         self.reset_stats()
         if ref_counts:
             for cls in self.metrics:
                 self.metrics[cls]['refs'] = ref_counts.get(cls, 0)
 
         for det in detections:
-            name = det.get('name', 'elma').lower()
+            name: str = det.get('name', 'elma').lower()
             if 'elma' in name or 'apple' in name:
                 self.current_stats['total_apples'] += 1
-                quality = det.get('quality', 'unclassified')
+                quality: str = det.get('quality', 'unclassified')
                 if quality in self.current_stats:
                     self.current_stats[quality] += 1
                     
@@ -45,44 +69,65 @@ class StatsManager:
             elif 'kasa' in name or 'crate' in name:
                 self.current_stats['total_crates'] += 1
 
-    def add_log(self, message):
-        """Add a timestamped log entry."""
-        time_str = datetime.now().strftime("%H:%M:%S")
+    def add_log(self, message: str) -> None:
+        """
+        Oturum günlüğüne zaman damgalı bir ileti ekler.
+        
+        Args:
+            message (str): Günlüğe kaydedilecek metin iletisi.
+        """
+        time_str: str = datetime.now().strftime("%H:%M:%S")
         self.logs.append(f"[{time_str}] {message}")
 
-    def get_log_html(self):
-        """Return logs as formatted HTML."""
+    def get_log_html(self) -> str:
+        """
+        Oturum günlüğünü HTML güvenli bir dizeye dönüştürür.
+        
+        Returns:
+            str: Satır sonu ile ayrılmış günlük metni.
+        """
         return "<br>".join(self.logs)
 
-    def get_detailed_report_html(self):
-        """Generate an Industrial Data Analysis Station report (v8.5)."""
-        total = self.current_stats['total_apples']
+    def get_detailed_report_html(self) -> str:
+        """
+        Profesyonel, stilize edilmiş bir endüstriyel rapor oluşturur.
+        
+        Hesaplanan Metrikler:
+        - Sınıf yüzdesi dağılımı.
+        - Medyan CIEDE2000 mesafesi (Hata).
+        - İstatistiksel Homojenlik (1 - Değişim Katsayısı).
+        - Ortalama LAB renk öznitelikleri.
+        
+        Returns:
+            str: QTextBrowser'da görüntülenmek üzere tam stilize HTML içeriği.
+        """
+        total: int = self.current_stats['total_apples']
         if total == 0:
             return "<div style='text-align: center; color: #888; padding-top: 40px;'>Analiz Bekleniyor...</div>"
             
-        def calculate_advanced_metrics(class_name):
-            data = self.metrics[class_name]
-            count = self.current_stats.get(class_name, 0)
+        def calculate_advanced_metrics(class_name: str) -> Dict[str, Any]:
+            data: Dict[str, Any] = self.metrics[class_name]
+            count: int = self.current_stats.get(class_name, 0)
             if not data['scores']:
-                return {"err": "---", "lab": "---", "std": "---", "hom": "---", "ref": data['refs']}
+                return {"err": "---", "lab": "---", "std": "---", "hom": "---", "ref": data['refs'], "perc": 0.0}
             
-            # 📉 Scientific Formulas (v8.6.1)
-            avg_score = sum(data['scores']) / len(data['scores'])
+            # Bilimsel Formüller
+            avg_score: float = sum(data['scores']) / len(data['scores'])
             
-            # Use Sample Standard Deviation (ddof=1) for real-world accuracy if N > 1
+            # Gerçek dünya doğruluğu için Örnek Standart Sapma (ddof=1) kullan
             if len(data['scores']) > 1:
-                std_score = np.std(data['scores'], ddof=1)
-                # Homogeneity: 100 * (1 - CV) where CV = std / mean
-                # Clamped to 100% max, represent how "uniform" the class is
-                cv = std_score / avg_score if avg_score > 0 else 0
-                homogeneity = max(0, 100 * (1 - cv))
-                std_str = f"{std_score:.2f}"
-                hom_str = f"%{homogeneity:.1f}"
+                std_score: float = float(np.std(data['scores'], ddof=1))
+                # Homojenlik: 100 * (1 - CV) burada CV = std / ortalama
+                # Maksimum %100 ile sınırlandırılmıştır, sınıfın ne kadar "tekdüze" olduğunu temsil eder
+                cv: float = std_score / avg_score if avg_score > 0 else 0
+                homogeneity: float = max(0.0, float(100.0 * (1.0 - cv)))
+                std_str: str = f"{std_score:.2f}"
+                hom_str: str = f"%{homogeneity:.1f}"
             else:
                 std_str = "Solo" # Single item has no variation
                 hom_str = "%100" 
             
-            avg_lab = np.mean(data['labs'], axis=0) if data['labs'] else [0,0,0]
+            avg_lab: np.ndarray = np.mean(data['labs'], axis=0) if data['labs'] else np.array([0,0,0])
             
             return {
                 "err": f"{avg_score:.2f}",
@@ -93,8 +138,8 @@ class StatsManager:
                 "perc": (count / total) * 100 if total > 0 else 0
             }
 
-        # Bulley 1: Summary Top Indicators
-        summary_html = f"""
+        # Özet Göstergeler Bölümü
+        summary_html: str = f"""
         <table width="100%" cellpadding="5">
             <tr>
                 <td style="color: #888; font-size: 11px;">TOPLAM ELMA</td>
@@ -108,10 +153,10 @@ class StatsManager:
         <div style="height: 1px; background: #333; margin: 10px 0;"></div>
         """
 
-        # Bulletin 2: Quality Class Details
-        class_html = ""
+        # Kalite Detayları Bölümü
+        class_html: str = ""
         for cls, color in [('Yüksek', '#2ECC71'), ('Orta', '#F1C40F'), ('Düşük', '#E74C3C')]:
-            m = calculate_advanced_metrics(cls)
+            m: Dict[str, Any] = calculate_advanced_metrics(cls)
             class_html += f"""
             <div style="margin-bottom: 12px;">
                 <div style="font-size: 12px; color: {color}; font-weight: bold;">{cls.upper()} <span style="color: #FFF;">%{m.get('perc',0):.1f}</span></div>
@@ -130,8 +175,12 @@ class StatsManager:
             </div>
             """
 
-        # Bulletin 3: Industrial Insights
-        insight_html = f"""
+        # Endüstriyel İçgörü Bölümü
+        # En iyi standart sapmayı güvenli bir şekilde hesapla
+        std_list = [float(calculate_advanced_metrics(c)['std']) for c in self.metrics if self.metrics[c]['scores'] and calculate_advanced_metrics(c)['std'] != "Solo"]
+        best_std_str = f"{min(std_list):.2f}" if std_list else "0.00"
+
+        insight_html: str = f"""
         <div style="background: #111; padding: 10px; border-radius: 5px; border-left: 3px solid #3498DB; margin-top: 10px;">
             <div style="color: #3498DB; font-size: 10px; font-weight: bold; margin-bottom: 5px;">BİLİMSEL KARAR METRİKLERİ</div>
             <table width="100%" style="font-size: 10px; color: #AAA;">
@@ -142,7 +191,7 @@ class StatsManager:
                 <tr>
                     <td>Sınıf Kararlılığı (En İyi σ):</td>
                     <td align="right" style="color: #2ECC71;">
-                        {min([float(calculate_advanced_metrics(c)['std']) for c in self.metrics if self.metrics[c]['scores'] and calculate_advanced_metrics(c)['std'] != "Solo"] or [0.0]):.2f}
+                        {best_std_str}
                     </td>
                 </tr>
             </table>
@@ -158,5 +207,11 @@ class StatsManager:
         </div>
         """
 
-def get_manager():
+def get_manager() -> StatsManager:
+    """
+    StatsManager için fabrika fonksiyonu.
+    
+    Returns:
+        StatsManager: Yeni bir örnek.
+    """
     return StatsManager()

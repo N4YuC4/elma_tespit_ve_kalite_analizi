@@ -1,23 +1,26 @@
 import cv2
 import numpy as np
 from skimage.color import deltaE_ciede2000
+from typing import List, Tuple, Dict, Optional, Any
 
 
-# =========================================================
-# RENK ÖZELLİĞİ ÇIKARMA FONKSİYONU
-# =========================================================
-# GİRDİ:
-# roi   -> (numpy array) Elmanın görüntüsü (BGR formatında)
-# mask  -> (numpy array, opsiyonel) Elma bölgesini gösteren binary maske (0-255)
-#
-# ÇIKTI:
-# (L, a, b) -> Elmanın ortalama LAB renk vektörü (numpy array)
-#
-# AÇIKLAMA:
-# - Görüntü LAB renk uzayına çevrilir
-# - Sadece maskede kalan pikseller alınır (arka plan dışlanır)
-# - Ortalama renk hesaplanır
-def extract_color_feature(roi, mask=None):
+def extract_color_feature(roi: np.ndarray, mask: Optional[np.ndarray] = None) -> np.ndarray:
+    """
+    Bir İlgi Bölgesinden (ROI) ortalama LAB renk özniteliğini çıkarır.
+    
+    Görüntüyü LAB renk uzayına dönüştürür ve isteğe bağlı olarak bir maske 
+    kullanarak arka planı hariç tutarak piksellerin ortalama rengini hesaplar.
+    
+    Args:
+        roi (np.ndarray): Giriş BGR görüntü segmenti (elma).
+        mask (np.ndarray, opsiyonel): Elma bölgesini tanımlayan ikili maske (0-255).
+        
+    Returns:
+        np.ndarray: Ortalama LAB rengini [L, a, b] içeren 1x3 dizi.
+        
+    Raises:
+        ValueError: Maske içinde geçerli piksel bulunamazsa.
+    """
     lab = cv2.cvtColor(roi.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
     pixels = lab[mask > 0] if mask is not None else lab.reshape(-1, 3)
 
@@ -27,22 +30,23 @@ def extract_color_feature(roi, mask=None):
     return np.mean(pixels, axis=0).astype(np.float32)
 
 
-# =========================================================
-# SINIF MESAFE HESABI (CIEDE2000)
-# =========================================================
-# GİRDİ:
-# sample_lab -> (1x3 numpy array) Test elmasının LAB değeri
-# ref_labs   -> (Nx3 numpy array) Referans elmaların LAB değerleri
-#
-# ÇIKTI:
-# float -> Test elması ile referans sınıf arasındaki mesafe
-#
-# AÇIKLAMA:
-# - CIEDE2000 formülü ile renk farkı hesaplanır
-# - Tüm referanslara olan fark bulunur
-# - Median (ortanca) değer alınır → daha stabil sonuç
-def compute_class_distance(sample_lab, ref_labs):
+def compute_class_distance(sample_lab: np.ndarray, ref_labs: np.ndarray) -> float:
+    """
+    Bir örnek ile referans sınıf arasındaki bilimsel mesafeyi hesaplar.
+    
+    İnsan algısıyla basit Öklid mesafesinden daha uyumlu olan CIEDE2000 renk 
+    farkı formülünü kullanır. Aykırı değerlere karşı kararlılık sağlamak için 
+    tüm referans örneklere olan medyan mesafe kullanılır.
+    
+    Args:
+        sample_lab (np.ndarray): Test elmasının LAB renk vektörü.
+        ref_labs (np.ndarray): Referans elmalardan gelen LAB renklerinin Nx3 dizisi.
+        
+    Returns:
+        float: Hesaplanan medyan CIEDE2000 mesafesi.
+    """
     ref_labs = np.asarray(ref_labs, dtype=np.float32)
+    # skimage kullanarak CIEDE2000 hesaplaması
     distances = deltaE_ciede2000(
         np.repeat(sample_lab.reshape(1, 1, 3), len(ref_labs), axis=0),
         ref_labs.reshape(-1, 1, 3)
@@ -50,48 +54,42 @@ def compute_class_distance(sample_lab, ref_labs):
     return float(np.median(distances))
 
 
-# =========================================================
-# REFERANS SÖZLÜĞÜ OLUŞTURMA
-# =========================================================
-# GİRDİ:
-# ref_list -> [(index, label), ...]
-# Örnek: [(0, "premium"), (1, "orta"), (2, "dusuk")]
-#
-# ÇIKTI:
-# dict -> {"premium": [0], "orta": [1], "dusuk": [2]}
-#
-# AÇIKLAMA:
-# - Aynı sınıfa ait referansları gruplayarak dictionary oluşturur
-def build_reference_dict(ref_list):
-    ref_dict = {}
+def build_reference_dict(ref_list: List[Tuple[int, str]]) -> Dict[str, List[int]]:
+    """
+    Referans elma indekslerini kalite etiketlerine göre gruplandırır.
+    
+    Args:
+        ref_list (List[Tuple[int, str]]): [(index, etiket), ...] formatında bir liste.
+        
+    Returns:
+        Dict[str, List[int]]: Etiketleri indeks listeleriyle eşleyen bir sözlük.
+    """
+    ref_dict: Dict[str, List[int]] = {}
     for idx, label in ref_list:
         ref_dict.setdefault(label, []).append(idx)
     return ref_dict
 
 
-# =========================================================
-# GİRDİ DOĞRULAMA (HATA KONTROLLERİ)
-# =========================================================
-# GİRDİ:
-# apples  -> [(id, image), ...]
-# ref_list -> [(index, label), ...]
-# masks   -> [mask1, mask2, ...] (opsiyonel)
-#
-# ÇIKTI:
-# Hata yoksa None döner, hata varsa exception fırlatır
-#
-# AÇIKLAMA:
-# - Mask sayısı doğru mu kontrol edilir
-# - Referans listesi boş mu kontrol edilir
-# - Indexler doğru mu kontrol edilir
-# - Label'lar geçerli mi kontrol edilir
-def validate_inputs(apples, ref_list, masks=None):
+def validate_inputs(apples: List[Tuple[int, np.ndarray]], ref_list: List[Tuple[int, str]], masks: Optional[List[np.ndarray]] = None) -> None:
+    """
+    Sınıflandırma girişleri üzerinde mantık kontrolleri gerçekleştirir.
+    
+    Args:
+        apples (list): (id, image) demetlerinden oluşan liste.
+        ref_list (list): (indeks, etiket) demetlerinden oluşan liste.
+        masks (list, opsiyonel): Her elma için ikili maske listesi.
+        
+    Raises:
+        ValueError: Geçersiz uzunluklar veya eksik parametreler için.
+        TypeError: Yanlış veri tipleri için.
+        IndexError: Referans indeksleri sınır dışındaysa.
+    """
     if masks is not None and len(masks) != len(apples):
         raise ValueError("masks uzunluğu apples ile aynı olmalı.")
     if not ref_list:
         raise ValueError("En az bir referans elma verilmelidir.")
 
-    valid_labels = {"premium", "orta", "dusuk"}
+    valid_labels = {"Yüksek", "Orta", "Düşük", "premium", "orta", "dusuk"}
     used_indices = set()
 
     for idx, label in ref_list:
@@ -106,103 +104,78 @@ def validate_inputs(apples, ref_list, masks=None):
         used_indices.add(idx)
 
 
-# =========================================================
-# ANA SINIFLANDIRMA FONKSİYONU
-# =========================================================
-# GİRDİ:
-# apples -> [(id, image), ...]
-#   Örnek:
-#   [
-#     (0, img1),
-#     (1, img2),
-#     (2, img3)
-#   ]
-#
-# ref_list -> [(index, label), ...]
-#   Örnek:
-#   [
-#     (0, "premium"),
-#     (1, "orta"),
-#     (2, "dusuk")
-#   ]
-#
-# masks -> [mask1, mask2, ...] (opsiyonel)
-#   - Her elma için ayrı maske
-#   - ROI dışını kapatmak için kullanılır
-#
-# keep_reference_label -> bool
-#   - True  → referanslar kendi label'ını korur
-#   - False → referanslar "reference" olarak işaretlenir
-#
-# ÇIKTI:
-# results -> [(id, label), ...]
-#   Örnek:
-#   [
-#     (0, "reference"),
-#     (1, "reference"),
-#     (2, "reference"),
-#     (3, "premium")
-#   ]
-#
-# AÇIKLAMA:
-# 1. Tüm elmaların renk özellikleri çıkarılır
-# 2. Referanslar sınıflara ayrılır
-# 3. Test elması → tüm sınıflarla karşılaştırılır
-# 4. En düşük mesafeye sahip sınıf seçilir
-def classify_apples_main(apples, ref_list, masks=None, keep_reference_label=False):
+def classify_apples_main(apples: List[Tuple[int, np.ndarray]], ref_list: List[Tuple[int, str]], masks: Optional[List[np.ndarray]] = None, keep_reference_label: bool = False) -> List[Tuple[int, str]]:
+    """
+    Toplu elma kalitesi sınıflandırması için ana giriş noktası.
+    
+    Algoritma Adımları:
+    1. Tüm elmalar için renk özniteliklerini çıkarır.
+    2. Referans özniteliklerini sınıfa göre gruplandırır.
+    3. Her test elmasını tüm sınıflarla karşılaştırır.
+    4. Minimum CIEDE2000 mesafesine sahip etiketi atar.
+    
+    Args:
+        apples (list): İşlenecek (apple_id, roi_image) listesi.
+        ref_list (list): Temel olarak kullanılacak (apples_icindeki_indeks, kalite_etiketi) listesi.
+        masks (list, opsiyonel): Hassas renk çıkarımı için maske listesi.
+        keep_reference_label (bool): True ise referans öğeler kendi etiketlerini korur. 
+            False ise "referans" olarak etiketlenir.
+            
+    Returns:
+        list: [(apple_id, kalite_etiketi), ...] formatında bir liste.
+    """
     if not apples:
         return []
 
     validate_inputs(apples, ref_list, masks)
     ref_dict = build_reference_dict(ref_list)
 
-    # Tüm elmaların renk feature'larını çıkar
+    # Tespit edilen tüm elmalar için LAB özelliklerini çıkar
     apple_features = np.asarray([
         extract_color_feature(roi, masks[i] if masks is not None else None)
         for i, (_, roi) in enumerate(apples)
     ], dtype=np.float32)
 
-    # Referansları sınıflara göre ayır
+    # Referans özelliklerini kalite sınıfına göre ayır
     class_refs = {label: apple_features[indices] for label, indices in ref_dict.items()}
     ref_index_to_label = dict(ref_list)
 
-    results = []
+    results: List[Tuple[int, str]] = []
     for i, (apple_id, _) in enumerate(apples):
 
-        # Eğer referans elma ise
+        # Referans Elmaları İşle
         if i in ref_index_to_label:
             label = ref_index_to_label[i] if keep_reference_label else "reference"
 
-        # Test elması ise sınıflandır
+        # Test Elmaları Sınıflandır
         else:
+            # Mevcut her sınıfa olan mesafeyi hesapla
             scores = {
                 label: compute_class_distance(apple_features[i], ref_feats)
                 for label, ref_feats in class_refs.items()
             }
+            # En küçük görsel farka sahip sınıfı seç
             label = min(scores, key=lambda k: scores[k])
 
         results.append((apple_id, label))
 
     return results
 
-# =========================================================
-# 🔥 EKSTRA İSTATİSTİK FONKSİYONLARI (YENİ EKLENDİ)
-# =========================================================
 
-
-# ---------------------------------------------------------
-# 1. RENK İSTATİSTİĞİ
-# ---------------------------------------------------------
-# GİRDİ:
-# roi, mask
-#
-# ÇIKTI:
-# Ortalama + standart sapma
-#
-# AÇIKLAMA:
-# - std düşük → homojen renk (iyi kalite)
-# - std yüksek → lekeli / karışık
-def compute_color_statistics(roi, mask=None):
+def compute_color_statistics(roi: np.ndarray, mask: Optional[np.ndarray] = None) -> Optional[Dict[str, float]]:
+    """
+    Ortalama ve standart sapma dahil olmak üzere gelişmiş renk metriklerini hesaplar.
+    
+    Yüksek standart sapma genellikle leke, kusur veya homojen olmayan renk anlamına gelir 
+    ve bu da endüstriyel kalite için bir gösterge olabilir.
+    
+    Args:
+        roi (np.ndarray): Görüntü segmenti.
+        mask (np.ndarray, opsiyonel): Bölge maskesi.
+        
+    Returns:
+        dict: L, a ve b kanalları için ortalama ve standart sapma içeren sözlük.
+    """
     lab = cv2.cvtColor(roi.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
     pixels = lab[mask > 0] if mask is not None else lab.reshape(-1, 3)
 
@@ -222,19 +195,19 @@ def compute_color_statistics(roi, mask=None):
     }
 
 
-# ---------------------------------------------------------
-# 2. TÜM SINIF MESAFELERİ
-# ---------------------------------------------------------
-# GİRDİ:
-# sample_lab -> test elma feature
-# class_refs -> referans feature'lar
-#
-# ÇIKTI:
-# Her sınıfa olan mesafe
-#
-# AÇIKLAMA:
-# - Modelin neden o kararı verdiğini gösterir
-def get_distance_scores(sample_lab, class_refs):
+def get_distance_scores(sample_lab: np.ndarray, class_refs: Dict[str, np.ndarray]) -> Dict[str, float]:
+    """
+    Her kalite sınıfı için ham CIEDE2000 skorlarını döndürür.
+    
+    Hata ayıklama veya modelin neden belirli bir kararı verdiğini açıklamak için kullanışlıdır.
+    
+    Args:
+        sample_lab (np.ndarray): Test elma öznitelikleri.
+        class_refs (dict): Referans öznitelikleri sözlük yapısı {etiket: [öznitelikler]}.
+        
+    Returns:
+        dict: Sınıf başına skorlar {etiket: mesafe}.
+    """
     scores = {
         label: compute_class_distance(sample_lab, ref_feats)
         for label, ref_feats in class_refs.items()

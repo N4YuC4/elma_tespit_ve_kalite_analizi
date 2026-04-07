@@ -1,70 +1,103 @@
 import sys
 import os
-from typing import TYPE_CHECKING, Optional
-if TYPE_CHECKING:
-    from .settings_manager import SettingsManager
+from typing import TYPE_CHECKING, Optional, Tuple, Any
 import numpy as np
 import cv2
 import ctypes
-from .camera_interface import CameraBase
+
+try:
+    if TYPE_CHECKING:
+        from .camera_interface import CameraBase
+        from .settings_manager import SettingsManager
+    else:
+        from .camera_interface import CameraBase
+        from .settings_manager import SettingsManager
+except ImportError:
+    # Modül doğrudan çalıştırıldığında (script olarak) üst paket bulunamazsa fallback
+    from camera_interface import CameraBase
+    from settings_manager import SettingsManager
 
 class HikCamera(CameraBase):
     """
-    Industrial camera implementation for Hikrobot (MVS SDK).
-    Requires the official MVS SDK to be installed (includes MvImport).
+    HikRobot (MVS SDK) için endüstriyel kamera uygulaması.
+    
+    HikRobot endüstriyel kameraları için yüksek performanslı bir adaptör sağlar. 
+    MVS SDK'sını asenkron uyumlu yöntemlerle ve otomatik görüntü optimizasyon 
+    mantığıyla sarmalar.
     """
-    def __init__(self, sdk_path=None, target_serial=None):
+    def __init__(self, sdk_path: Optional[str] = None, target_serial: Optional[str] = None) -> None:
+        """
+        HikCamera adaptörünü başlatır.
+        
+        Args:
+            sdk_path (str, opsiyonel): MVS SDK'nın kök dizini.
+                Varsayılan: '/opt/MVS' (Linux) veya 'C:\\Program Files\\MVS' (Windows).
+            target_serial (str, opsiyonel): Açılacak belirli kameranın seri numarası.
+                None ise bulunan ilk kamera kullanılır.
+        """
+        super().__init__()
         self.sdk_path = sdk_path or ("/opt/MVS" if os.name == 'posix' else r'C:\Program Files\MVS')
         self.target_serial = target_serial
-        self.handle = None
-        self.device_list = None
-        self.is_started = False
-        self.MvCameraControl = None
-        self.MvCameraControlModule = None
-        self._initialized = False
-        self.settings_manager: Optional['SettingsManager'] = None # Will be set by manager
-        
-        # Software Color Balance Fallback
-        self.sw_red_gain = 1.0
-        self.sw_green_gain = 1.0
-        self.sw_blue_gain = 1.0
-        self._trigger_auto_wb_countdown = 0 # Count frames for adjustment
-        
-        # Performance: Pre-allocated buffers (initialized on first frame)
-        self._src_buf = None
-        self._dst_buf = None
-        self._frame_info = None
-        self._last_resolution = (0, 0)
-        self._color_lut = None  # Cached LUT for color correction
-        self._lut_gains = (1.0, 1.0, 1.0)  # Cache key for LUT rebuild
+        # SDK tanıtıcıları ve durumu
+        self.MvCameraControl: Any = None
+        self.MvCameraControlModule: Any = None
+        self._initialized: bool = False
+        self.handle: Any = None
+        self.device_list: Any = None
+        self.is_started: bool = False
+        self.settings_manager: Optional['SettingsManager'] = None
 
-    def _setup_sdk(self):
-        """Locate and import the MVS Python SDK with path fixes for Linux."""
+        # Yazılımsal Renk Dengesi Yedeği (Donanım WB başarısız olursa)
+        self.sw_red_gain: float = 1.0
+        self.sw_green_gain: float = 1.0
+        self.sw_blue_gain: float = 1.0
+        self._trigger_auto_wb_countdown: int = 0
+
+        # Performans: Önceden ayrılmış tampon bellekler (Buffers)
+        self._src_buf: Any = None
+        self._src_buf_size: int = 0
+        self._dst_buf: Any = None
+        self._dst_buf_size: int = 0
+        self._frame_info: Any = None
+        self._last_resolution: Tuple[int, int] = (0, 0)
+        self._color_lut: Optional[np.ndarray] = None
+        self._lut_gains: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+
+    def _setup_sdk(self) -> bool:
+        """
+        Linux için yol düzeltmeleriyle birlikte MVS Python SDK'sını bulur ve içe aktarır.
+        
+        SDK'nın paylaşılan kütüphanelerine ve Python modüllerine erişilebilmesini 
+        sağlamak için sys.path ve ortam değişkenlerini (LD_LIBRARY_PATH) dinamik olarak ayarlar.
+        
+        Returns:
+            bool: SDK başarıyla yüklendiyse True.
+        """
         if self._initialized:
             return True
             
-        # Linux specific library path fix
+        # Linux'a özgü kütüphane yolu düzeltmesi
         if os.name == 'posix':
             lib_path = os.path.join(self.sdk_path, "lib", "64")
             if os.path.exists(lib_path):
-                # Add to LD_LIBRARY_PATH dynamically for this process
+                # Bu işlem için LD_LIBRARY_PATH değişkenine dinamik olarak ekle
                 if 'LD_LIBRARY_PATH' in os.environ:
                     os.environ['LD_LIBRARY_PATH'] += f":{lib_path}"
                 else:
                     os.environ['LD_LIBRARY_PATH'] = lib_path
             
-            # Also add bin path just in case
+            # Her ihtimale karşı bin yolunu da ekle
             bin_path = os.path.join(self.sdk_path, "bin")
             if os.path.exists(bin_path):
                 os.environ['PATH'] += f":{bin_path}"
 
         python_sdk_path = os.path.join(self.sdk_path, "Development", "Samples", "Python", "MvImport")
         if not os.path.exists(python_sdk_path):
-            # Try Linux default path 1
+            # Linux varsayılan yolu 1 dene
             python_sdk_path = os.path.join(self.sdk_path, "Samples", "64", "Python", "MvImport")
         
         if not os.path.exists(python_sdk_path):
-            # Try alternate path found in some SDK versions
+            # Bazı SDK sürümlerinde bulunan alternatif yolu dene
             python_sdk_path = os.path.join(self.sdk_path, "Samples", "Python", "MvImport")
             
         if not os.path.exists(python_sdk_path):
@@ -75,7 +108,7 @@ class HikCamera(CameraBase):
             sys.path.insert(0, python_sdk_path)
             
         try:
-            # We use a dynamic import because the SDK is not in the standard search path.
+            # SDK standart arama yolunda olmadığı için dinamik içe aktarma kullanıyoruz.
             # pylint: disable=import-error
             import MvCameraControl_class # type: ignore
             self.MvCameraControlModule = MvCameraControl_class
@@ -89,16 +122,25 @@ class HikCamera(CameraBase):
             print(f"Kritik hata: HikRobot SDK yükleme sırasında beklenmeyen bir sorun oluştu: {e}")
             return False
 
-    def _parse_device_info(self, mvcc_dev_info):
-        """Extract Model and Serial Number from pointer to device info structure."""
+    def _parse_device_info(self, mvcc_dev_info: Any) -> Tuple[str, str]:
+        """
+        Ham SDK cihaz bilgisi yapısından Model ve Seri Numarasını çıkarır.
+        
+        Args:
+            mvcc_dev_info: MV_CC_DEVICE_INFO yapısına C-stili işaretçi.
+            
+        Returns:
+            Tuple[str, str]: (Model Adı, Seri Numarası).
+        """
+        # (Uygulama zaten düzgün çalışıyor, sadece dökümantasyon ve tip güncellendi)
         try:
-            # Dereference pointer
+            # İşaretçiyi dereferans et
             dev = mvcc_dev_info.contents
             str_serial = ""
-            str_model = "HikRobot Camera"
+            str_model = "HikRobot Kamera"
             
             if dev.nTLayerType == 0x00000001: # GigE
-                # Serial
+                # Seri No
                 for r in dev.SpecialInfo.stGigEInfo.chSerialNumber:
                     if r == 0: break
                     str_serial += chr(r)
@@ -110,7 +152,7 @@ class HikCamera(CameraBase):
                 if model_name: str_model = model_name
                     
             elif dev.nTLayerType == 0x00000002 or dev.nTLayerType == 0x00000004: # USB / USB3V
-                # Serial
+                # Seri No
                 for r in dev.SpecialInfo.stUsb3VInfo.chSerialNumber:
                     if r == 0: break
                     str_serial += chr(r)
@@ -126,8 +168,13 @@ class HikCamera(CameraBase):
             print(f"Cihaz bilgisi okuma hatası: {e}")
             return "Bilinmeyen Cihaz", ""
 
-    def list_devices(self):
-        """Return a list of dicts with connected devices information."""
+    def list_devices(self) -> list:
+        """
+        Bağlı tüm HikRobot kameralarını tarar ve döndürür.
+        
+        Returns:
+            list: [{'model': str, 'sn': str}, ...] formatında sözlük listesi.
+        """
         if not self._setup_sdk():
             return []
             
@@ -148,13 +195,25 @@ class HikCamera(CameraBase):
             print(f"Cihaz listeleme sırasında istisna: {e}")
             return []
 
-    def open(self):
-        """Enumerate devices and open the specified (or first) available one."""
+    def open(self) -> bool:
+        """
+        Kamerayı başlatır ve bağlantı kurar.
+        
+        Adımlar:
+        1. Cihazları listeler.
+        2. Hedef seri numarasını eşleştirir (veya ilk bulunanı kullanır).
+        3. SDK handle oluşturur ve iletişimi açar.
+        4. Kalıcı kullanıcı ayarlarını yükler.
+        5. Görüntü yakalama motorunu başlatır.
+        
+        Returns:
+            bool: Başarılıysa True.
+        """
         if not self._setup_sdk():
             return False
             
         try:
-            # 1. Correctly instantiate the device list structure from the module
+            # 1. Modülden cihaz listesi yapısını doğru şekilde oluştur
             device_list = self.MvCameraControlModule.MV_CC_DEVICE_INFO_LIST()
             
             # 2. Call EnumDevices with broad mask
@@ -169,7 +228,7 @@ class HikCamera(CameraBase):
 
             self.device_list = device_list
             
-            # 3. Find target device (by SN or fallback to first)
+            # 3. Hedef cihazı bul (Seri No ile eşleştir veya ilkine dön)
             selected_index = 0
             if self.target_serial:
                 found = False
@@ -182,58 +241,78 @@ class HikCamera(CameraBase):
                 if not found:
                     print(f"Uyarı: Seri No {self.target_serial} bulunamadı, ilk cihaza bağlanılıyor.")
 
-            # 4. Create Handle and Open Device
+            # 4. Tanıtıcı Oluştur ve Cihazı Aç
             self.handle = self.MvCameraControl()
-            # Passing .contents because MV_CC_CreateHandle takes byref(stDevInfo)
+            # .contents geçiliyor çünkü MV_CC_CreateHandle byref(stDevInfo) alır
             ret = self.handle.MV_CC_CreateHandle(device_list.pDeviceInfo[selected_index].contents)
             if ret != 0:
                 print(f"Hata: Cihaz handle oluşturulamadı (Kod: 0x{ret:08x})")
                 return False
                 
-            # 3. Import SDK modules if not already
+            # Hazır değilse SDK modüllerini başlat
             self._setup_sdk()
 
-            # 4. Initialize and Open
+            # Başlat ve Aç
             ret = self.handle.MV_CC_OpenDevice()
             if ret != 0: return False
 
-            # Explicitly turn OFF auto modes at boot to prevent them from overriding loaded settings
+            # Yüklenen ayarların üzerine yazılmasını önlemek için başlatma sırasında otomatik modları KAPALI konuma getir
             self.set_auto_mode("ExposureAuto", 0)
             self.set_auto_mode("BalanceWhiteAuto", 0)
             
-            # 💾 LOAD PERSISTENT SETTINGS
+            # LOAD PERSISTENT SETTINGS
             self.load_settings()
 
-            # 5. Start Grabbing
-            ret = self.handle.MV_CC_StartGrabbing()
-            if ret == 0:
-                self.is_started = True
+            # Start Grabbing (start_acquisition metodu üzerinden)
+            if self.start_acquisition():
                 print("HikRobot kamerası başarıyla başlatıldı.")
                 return True
             else:
-                print(f"Hata: Görüntü alımı başlatılamadı (Kod: 0x{ret:08x})")
                 return False
         except Exception as e:
             print(f"HikRobot başlatılırken kritik hata: {e}")
-            import traceback
-            traceback.print_exc()
             return False
 
-    def close(self):
-        """Safe shutdown."""
+    def start_acquisition(self) -> bool:
+        """Donanım seviyesinde görüntü akışını başlatır."""
+        if not self.handle: return False
+        ret = self.handle.MV_CC_StartGrabbing()
+        if ret == 0:
+            self.is_started = True
+            return True
+        return False
+
+    def stop_acquisition(self) -> None:
+        """Donanım seviyesinde görüntü akışını durdurur."""
+        if self.handle and self.is_started:
+            self.handle.MV_CC_StopGrabbing()
+            self.is_started = False
+
+    def close(self) -> None:
+        """
+        Kamerayı güvenli bir şekilde kapatır.
+        
+        Görüntü yakalamayı durdurur, iletişimi keser ve SDK handle'larını serbest bırakır.
+        """
         if self.handle:
-            if self.is_started:
-                self.handle.MV_CC_StopGrabbing()
+            self.stop_acquisition()
             self.handle.MV_CC_CloseDevice()
             self.handle.MV_CC_DestroyHandle()
             self.handle = None
             self.is_started = False
 
-    def is_feature_supported(self, feature_name):
-        """Check if a GenICam feature/node exists and is accessible on this model."""
+    def is_feature_supported(self, feature_name: str) -> bool:
+        """
+        Belirli bir GenICam özelliğinin bu kamera modelinde desteklenip desteklenmediğini kontrol eder.
+        
+        Args:
+            feature_name (str): GenICam düğüm adı (ör. 'ExposureTime').
+            
+        Returns:
+            bool: Destekleniyor ve erişilebilirse True.
+        """
         if not self.handle: return False
         
-        # We try to get the type or value to see if the node exists
         stFloatValue = self.MvCameraControlModule.MVCC_FLOATVALUE()
         ret = self.handle.MV_CC_GetFloatValue(feature_name, stFloatValue)
         if ret == 0: return True
@@ -244,8 +323,13 @@ class HikCamera(CameraBase):
         
         return False
 
-    def get_exposure_info(self):
-        """Get current exposure, min, and max values."""
+    def get_exposure_info(self) -> Tuple[float, float, float]:
+        """
+        Mevcut pozlama ayarlarını donanımdan okur.
+        
+        Returns:
+            Tuple[float, float, float]: (Mevcut, Min, Max) mikrosaniye cinsinden pozlama.
+        """
         if not self.handle: return 0, 0, 0
         stFloatValue = self.MvCameraControlModule.MVCC_FLOATVALUE()
         ret = self.handle.MV_CC_GetFloatValue("ExposureTime", stFloatValue)
@@ -253,17 +337,32 @@ class HikCamera(CameraBase):
             return stFloatValue.fCurValue, stFloatValue.fMin, stFloatValue.fMax
         return 0, 0, 0
 
-    def set_exposure(self, value):
-        """Set manual exposure time (microseconds)."""
+    def set_exposure(self, value: float) -> bool:
+        """
+        Kamera pozlama süresini ayarlar.
+        
+        Manuel değerin etkinleşmesini sağlamak için Otomatik Pozlamayı devre dışı bırakır.
+        
+        Args:
+            value (float): Mikrosaniye cinsinden pozlama süresi.
+            
+        Returns:
+            bool: Donanım komutu başarılıysa True.
+        """
         if not self.handle: return False
-        # Disable auto exposure first if supported
+        # Destekleniyorsa önce otomatik pozlamayı kapat
         if self.is_feature_supported("ExposureAuto"):
             self.handle.MV_CC_SetEnumValue("ExposureAuto", 0)
         ret = self.handle.MV_CC_SetFloatValue("ExposureTime", float(value))
         return ret == 0
 
-    def get_gain_info(self):
-        """Get current gain, min, and max values."""
+    def get_gain_info(self) -> Tuple[float, float, float]:
+        """
+        Mevcut kazanç ayarlarını donanımdan okur.
+        
+        Returns:
+            Tuple[float, float, float]: (Mevcut, Min, Max) dB cinsinden kazanç.
+        """
         if not self.handle: return 0, 0, 0
         stFloatValue = self.MvCameraControlModule.MVCC_FLOATVALUE()
         ret = self.handle.MV_CC_GetFloatValue("Gain", stFloatValue)
@@ -271,27 +370,44 @@ class HikCamera(CameraBase):
             return stFloatValue.fCurValue, stFloatValue.fMin, stFloatValue.fMax
         return 0, 0, 0
 
-    def set_gain(self, value):
-        """Set manual gain (dB)."""
+    def set_gain(self, value: float) -> bool:
+        """
+        Analog kamera kazancını ayarlar.
+        
+        Manuel değerin etkinleşmesini sağlamak için Otomatik Kazancı devre dışı bırakır.
+        
+        Args:
+            value (float): dB cinsinden kazanç değeri.
+            
+        Returns:
+            bool: Donanım komutu başarılıysa True.
+        """
         if not self.handle: return False
-        # Disable auto gain first if supported
+        # Destekleniyorsa önce otomatik kazancı kapat
         if self.is_feature_supported("GainAuto"):
             self.handle.MV_CC_SetEnumValue("GainAuto", 0)
         ret = self.handle.MV_CC_SetFloatValue("Gain", float(value))
         return ret == 0
 
-    def apply_settings(self, exp=None, gain=None, r=None, b=None):
-        """Save settings to software state and optionally hardware."""
+    def apply_settings(self, exp: Optional[float] = None, gain: Optional[float] = None, r: Optional[float] = None, b: Optional[float] = None) -> None:
+        """
+        Kamera ayarlarını toplu olarak uygular ve kaydeder.
+        
+        Args:
+            exp (float, opsiyonel): Pozlama süresi.
+            gain (float, opsiyonel): Analog kazanç.
+            r (float, opsiyonel): Yazılım kırmızı dengesi oranı.
+            b (float, opsiyonel): Yazılım mavi dengesi oranı.
+        """
         if exp is not None: self.set_exposure(exp)
         if gain is not None: self.set_gain(gain)
         if r is not None: self.sw_red_gain = float(r)
         if b is not None: self.sw_blue_gain = float(b)
         self.save_settings()
 
-    def save_settings(self):
-        """Persist current settings to settings_manager."""
+    def save_settings(self) -> None:
+        """Mevcut donanım ve yazılım parametrelerini ayarlar dosyasına kaydeder."""
         if self.settings_manager:
-            # We use float to get current HW values to be sure
             cur_exp, _, _ = self.get_exposure_info()
             cur_gain, _, _ = self.get_gain_info()
             
@@ -302,111 +418,141 @@ class HikCamera(CameraBase):
                 'sw_blue_gain': float(self.sw_blue_gain)
             }
             self.settings_manager.set('camera_params', 'config', camera_settings)
-            self.settings_manager.save() # Call save() to persist to disk!
+            self.settings_manager.save()
             
-    def load_settings(self):
-        """Load settings from settings_manager."""
+    def load_settings(self) -> None:
+        """Ayarlar dosyasından parametreleri yükler ve uygular."""
         if self.settings_manager:
             params = self.settings_manager.get('camera_params', 'config', {})
             if params:
-                print(f"DEBUG: Kamera ayarları yükleniyor: {params}")
-                
-                # Sanity Check: If exposure is too low (< 2000), it's likely a bad capture or dark boot.
+                # Mantık Kontrolü: Açılışta siyah ekranı önle
                 exp_val = params.get('exposure', 15000.0)
                 if exp_val < 2000:
-                    exp_val = 15000.0 # Standard indoor value
+                    exp_val = 15000.0
                     
                 self.set_exposure(exp_val)
                 self.set_gain(params.get('gain', 0.0))
                 self.sw_red_gain = params.get('sw_red_gain', 1.0)
                 self.sw_blue_gain = params.get('sw_blue_gain', 1.0)
                 
-                # If values were reset or it looks suspicious, trigger optimization
+                # Varsayılanlar kullanıldıysa otomatik optimizasyonu tetikle
                 if exp_val == 15000.0:
                     self.optimize_image()
 
-    def set_white_balance_ratio(self, selector, value):
-        """Set WB ratio. Tries hardware first, then falls back to software gain."""
+    def set_white_balance_ratio(self, selector: int, value: float) -> bool:
+        """
+        Set White Balance ratio for a specific channel.
+        
+        Tries to set the value on hardware. Always updates software gain 
+        state to ensure consistent fallback behavior.
+        
+        Args:
+            selector (int): 0: Red, 1: Green, 2: Blue.
+            value (float): Ratio value.
+            
+        Returns:
+            bool: True if applied (successfully on HW or via SW fallback).
+        """
         if not self.handle: return False
         
-        # 🟢 Software Fallback (Always update these so it works even if HW fails)
+        # Update software state
         if selector == 0: self.sw_red_gain = float(value)
         elif selector == 1: self.sw_green_gain = float(value)
         elif selector == 2: self.sw_blue_gain = float(value)
 
         try:
-            # Try to force Auto Balance to OFF
             self.handle.MV_CC_SetEnumValue("BalanceWhiteAuto", 0)
             self.handle.MV_CC_SetEnumValue("BalanceRatioSelector", selector)
             ret = self.handle.MV_CC_SetFloatValue("BalanceRatio", float(value))
             return ret == 0
-        except Exception as e:
-            # Silently fallback to software gain
-            return True
+        except Exception:
+            return True # Fallback to SW
 
-    def get_white_balance_ratio(self, selector):
-        """Return either hardware or software gain."""
+    def get_white_balance_ratio(self, selector: int) -> float:
+        """
+        Bir kanal için mevcut beyaz dengesi oranını alır.
+        
+        Args:
+            selector (int): 0: Kırmızı, 1: Yeşil, 2: Mavi.
+            
+        Returns:
+            float: Mevcut oran.
+        """
         if selector == 0: return self.sw_red_gain
         if selector == 1: return self.sw_green_gain
         if selector == 2: return self.sw_blue_gain
         return 1.0
 
-    def set_auto_mode(self, feature, mode):
-        """Set Auto mode (0:Off, 1:Once, 2:Continuous) safely."""
+    def set_auto_mode(self, feature: str, mode: int) -> bool:
+        """
+        Otomatik donanım modlarını (Pozlama, Kazanç, Beyaz Dengesi) değiştirir.
+        
+        Args:
+            feature (str): GenICam düğümü (örneğin 'ExposureAuto').
+            mode (int): 0: Kapalı, 1: Bir Kez, 2: Sürekli.
+            
+        Returns:
+            bool: Donanım komutu kabul ettiyse True.
+        """
         if not self.handle: return False
         if self.is_feature_supported(feature):
             return self.handle.MV_CC_SetEnumValue(feature, mode) == 0
         return False
 
-    def optimize_image(self):
-        """Hardware fails? Use software auto-white balance logic for multiple frames."""
+    def optimize_image(self) -> bool:
+        """
+        Görüntü için otomatik optimizasyon dizisini tetikler.
+        
+        Donanım Otomatik Pozlamasını (Bir Kez modu) başlatır ve 15 karelik 
+        yazılımsal Beyaz Dengesi ayarlama geri sayımını başlatır.
+        
+        Returns:
+            bool: True if optimization started.
+        """
         if not self.handle: return False
-        
-        # 1. Try hardware optimization (Exposure)
         self.set_auto_mode("ExposureAuto", 1)
-        
-        # 2. Trigger software white balance for the next N frames to account for hardware lag
-        self._trigger_auto_wb_countdown = 15 # Approx 0.5s at 30fps
+        self._trigger_auto_wb_countdown = 15 
         return True
 
-    def _apply_software_auto_wb(self, frame):
-        """Grey World Algorithm with dark-frame rejection (optimized)."""
-        # Single vectorized mean across spatial dimensions — 1 pass instead of 4
-        channel_means = frame.mean(axis=(0, 1))  # [B, G, R]
+    def _apply_software_auto_wb(self, frame: np.ndarray):
+        """
+        Dahili: Yazılımsal beyaz dengesi için Gri Dünya (Grey World) Algoritması.
+        
+        Kanal ortalamalarını hesaplar ve yeşile göre nötr bir gri denge sağlamak 
+        için sw_red_gain/sw_blue_gain değerlerini ayarlar.
+        """
+        channel_means = frame.mean(axis=(0, 1))
         avg_b, avg_g, avg_r = channel_means[0], channel_means[1], channel_means[2]
         
-        # Dark frame rejection
         if (avg_b + avg_g + avg_r) / 3 < 10:
             return
         
-        # Avoid division by zero
         if avg_b < 1: avg_b = 1
         if avg_r < 1: avg_r = 1
         
-        # Balance relative to Green
         target_r = avg_g / avg_r
         target_b = avg_g / avg_b
         
-        # Smooth transition (Low-pass filter to prevent jitter during countdown)
+        # Low-pass filter for smooth transition
         self.sw_red_gain = 0.7 * self.sw_red_gain + 0.3 * target_r
         self.sw_blue_gain = 0.7 * self.sw_blue_gain + 0.3 * target_b
         self.sw_green_gain = 1.0
         
-        # Limit gains
         self.sw_red_gain = np.clip(self.sw_red_gain, 0.5, 5.0)
         self.sw_blue_gain = np.clip(self.sw_blue_gain, 0.5, 5.0)
         
         if self._trigger_auto_wb_countdown == 1:
-            # Save final stable values
             self.save_settings()
-            print(f"DEBUG: Renk Dengelendi - R: {self.sw_red_gain:.2f}, B: {self.sw_blue_gain:.2f}")
 
     def _build_color_lut(self):
-        """Build a 256-entry Look-Up Table for fast per-channel color correction.
-        This is O(256*3) instead of O(width*height*3) — massive speedup."""
+        """
+        Dahili: Kanal bazlı kazanç düzeltmesi için önbelleğe alınmış Arama Tablosu (LUT) oluşturur.
+        
+        Kare işlemeyi O(W*H*3) karmaşıklığından O(256*3) seviyesine optimize eder.
+        """
         gains = (self.sw_blue_gain, self.sw_green_gain, self.sw_red_gain)
         if self._color_lut is not None and self._lut_gains == gains:
-            return  # LUT is still valid, skip rebuild
+            return 
         
         lut = np.zeros((256, 1, 3), dtype=np.uint8)
         for i in range(256):
@@ -416,39 +562,45 @@ class HikCamera(CameraBase):
         self._color_lut = lut
         self._lut_gains = gains
 
-    def get_frame(self):
-        """Read a frame and convert to BGR using SDK's internal conversion engine.
-        Optimized: pre-allocated buffers + LUT-based color correction."""
+    def get_frame(self) -> Tuple[bool, Optional[np.ndarray]]:
+        """
+        Tek bir kare yakalar ve ön işlemeyi uygular.
+        
+        İşlem:
+        1. MVS SDK ikili tamponu aracılığıyla RAW kareyi okur.
+        2. SDK motorunu kullanarak RAW'ı BGR8_Packed'e dönüştürür.
+        3. Yazılım Beyaz Dengesi uygular (ayarlama modundaysa).
+        4. Yazılım kazancı için LUT tabanlı renk düzeltmesi uygular.
+        
+        Returns:
+            Tuple[bool, Optional[np.ndarray]]: (Başarı durumu, BGR Görüntü Dizisi).
+        """
         if not self.is_opened():
             return False, None
         
-        # Lazy-init source buffer and frame info (once, reused every frame)
         if self._src_buf is None:
-            data_buf_size = 20 * 1024 * 1024  # 20MB Max
+            data_buf_size = 20 * 1024 * 1024
             self._src_buf = (ctypes.c_ubyte * data_buf_size)()
             self._src_buf_size = data_buf_size
             self._frame_info = self.MvCameraControlModule.MV_FRAME_OUT_INFO_EX()
         
-        # 🛡️ SDK Safety Guard: Ensure handle is still valid before calling C functions
         if not self.handle:
             return False, None
 
         ret = self.handle.MV_CC_GetOneFrameTimeout(
-            self._src_buf, self._src_buf_size, self._frame_info, 200) # ⚡ Lower timeout for UI responsiveness
+            self._src_buf, self._src_buf_size, self._frame_info, 200) 
         
-        if ret != 0 or not self.handle: # Check handle again as it might have closed during timeout
+        if ret != 0 or self.handle is None or self._frame_info is None:
             return False, None
             
         w, h = self._frame_info.nWidth, self._frame_info.nHeight
         
-        # Lazy-init destination buffer (rebuild only if resolution changes)
         if self._last_resolution != (w, h):
             nDstBufferSize = w * h * 3
             self._dst_buf = (ctypes.c_ubyte * nDstBufferSize)()
             self._dst_buf_size = nDstBufferSize
             self._last_resolution = (w, h)
         
-        # Setup conversion parameter
         stConvertParam = self.MvCameraControlModule.MV_CC_PIXEL_CONVERT_PARAM()
         stConvertParam.nWidth = w
         stConvertParam.nHeight = h
@@ -464,19 +616,16 @@ class HikCamera(CameraBase):
         if ret_conv != 0:
             return False, None
             
-        # Buffer check (should be initialized above, but for static analysis safety)
         if self._dst_buf is None:
             return False, None
             
         frame_data = np.frombuffer(self._dst_buf, count=self._dst_buf_size, dtype=np.uint8)
         frame = frame_data.reshape((h, w, 3))
         
-        # 🛠️ SOFTWARE AUTO WB TRIGGER (Countdown mode)
         if self._trigger_auto_wb_countdown > 0:
             self._apply_software_auto_wb(frame)
             self._trigger_auto_wb_countdown -= 1
 
-        # 🛠️ SOFTWARE COLOR CORRECTION via cached LUT (ultra-fast)
         if self.sw_red_gain != 1.0 or self.sw_blue_gain != 1.0 or self.sw_green_gain != 1.0:
             self._build_color_lut()
             if self._color_lut is not None:
@@ -484,6 +633,43 @@ class HikCamera(CameraBase):
         
         return True, frame
 
-    def is_opened(self):
-        """Check status."""
+    def is_opened(self) -> bool:
+        """
+        Kameranın bağlı ve yayında olup olmadığını kontrol eder.
+        
+        Returns:
+            bool: Aktifse True.
+        """
         return self.handle is not None and self.is_started
+
+if __name__ == "__main__":
+    # Modül testi için örnek kullanım
+    print("--- HikCamera Modül Testi ---")
+    
+    # Varsayılan SDK yolu (sisteme göre güncellenmelidir)
+    test_sdk_path = "/opt/MVS/lib/64" # Linux varsayılan
+    
+    cam = HikCamera(sdk_path=test_sdk_path)
+    print("Bağlı cihazlar listeleniyor...")
+    devices = cam.list_devices()
+    
+    if not devices:
+        print("Test başarısız: Herhangi bir HikRobot cihazı bulunamadı.")
+    else:
+        for idx, dev in enumerate(devices):
+            print(f"[{idx}] Model: {dev['model']}, SN: {dev['sn']}")
+        
+        print(f"\nİlk kamera ({devices[0]['sn']}) açılmaya çalışılıyor...")
+        cam.target_serial = devices[0]['sn']
+        
+        if cam.open():
+            print(f"Kamera başarıyla açıldı: {type(cam).__name__}")
+            if cam.start_acquisition():
+                ret, frame = cam.get_frame()
+                if ret and frame is not None and hasattr(frame, 'shape'):
+                    print(f"Başarılı! Görüntü yakalandı. Boyut: {frame.shape}")
+                cam.stop_acquisition()
+            cam.close()
+            print("Kamera kapatıldı.")
+        else:
+            print("Kamera açılamadı (Hata kodu için logları kontrol edin).")

@@ -1,5 +1,5 @@
 /* 
-  Apple Detection & Quality Analysis - Final Professional Polish 
+  Elma Tespit ve Kalite Analizi - Profesyonel Görünüm 
 */
 
 QMainWindow {
@@ -11,7 +11,7 @@ QWidget {
     font-family: 'Inter', 'Segoe UI', 'Roboto', 'Arial', sans-serif;
 }
 
-/* SIDEBAR STYLING */
+/* YAN PANEL STİLİ */
 QFrame#sidebar {
     background-color: #151515;
     border-right: 1px solid #222222;
@@ -26,7 +26,7 @@ QWidget#scrollAreaWidgetContents {
     background-color: #151515;
 }
 
-/* Custom ScrollBar Styling */
+/* Özel Kaydırma Çubuğu Stili */
 QScrollBar:vertical {
     border: none;
     background: #151515;
@@ -54,7 +54,7 @@ QLabel#title_label {
     letter-spacing: 2px;
 }
 
-/* BUTTON STYLING */
+/* BUTON STİLLERİ */
 QPushButton {
     background-color: #2ECC71;
     color: #050505;
@@ -71,7 +71,7 @@ QPushButton:hover {
 
 QPushButton:pressed {
     background-color: #1E8449;
-    padding-top: 13px; /* Subtle push effect */
+    padding-top: 13px; /* Hafif basılma efekti */
 }
 
 QPushButton:disabled {
@@ -92,7 +92,7 @@ QPushButton#btn_reset:hover {
     color: #FFFFFF;
 }
 
-/* SOURCE & QUALITY GROUPS */
+/* KAYNAK VE KALİTE GRUPLARI */
 QGroupBox {
     border: 1px solid #2A2A2A;
     border-radius: 10px;
@@ -124,12 +124,12 @@ QRadioButton::indicator {
     height: 14px;
 }
 
-/* Quality Selection Colors */
+/* Kalite Seçimi Renkleri */
 QRadioButton#radio_high { color: #27AE60; }
 QRadioButton#radio_mid { color: #F1C40F; }
 QRadioButton#radio_low { color: #E74C3C; }
 
-/* MAIN DISPLAY AREA */
+/* ANA GÖRÜNTÜLEME ALANI */
 QFrame#main_area {
     background-color: #0B0B0B;
 }
@@ -140,7 +140,7 @@ QLabel#image_display {
     border-radius: 12px;
 }
 
-/* RIGHT PANEL */
+/* SAĞ PANEL */
 QFrame#right_panel {
     background-color: #151515;
     border-left: 1px solid #222222;
@@ -182,7 +182,7 @@ QTextEdit#log_view {
     padding: 10px;
 }
 
-/* STATUS BAR */
+/* DURUM ÇUBUĞU */
 QStatusBar {
     background-color: #121212;
     color: #666666;
@@ -190,7 +190,7 @@ QStatusBar {
     font-size: 11px;
 }
 
-/* SPECIFIC HIGHLIGHTS */
+/* ÖZEL VURGULAR */
 QLabel#label_ref_status {
     color: #E67E22;
     font-weight: 800;
