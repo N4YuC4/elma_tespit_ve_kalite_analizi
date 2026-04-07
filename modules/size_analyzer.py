@@ -257,23 +257,43 @@ class SizeAnalyzer:
     endüstriyel plastik kasa (elma kasası) kullanır. Bu yöntem, kamera yüksekliği 
     değişse bile doğru ölçüm yapılmasına olanak tanır.
     """
-    def __init__(self, settings: Dict[str, Any]) -> None:
+    def __init__(self, settings: Optional[Dict[str, Any]] = None) -> None:
         """
         SizeAnalyzer'ı belirtilen ayarlarla başlatır.
         
         Args:
-            settings (dict): 'analysis' bölümünü içeren yapılandırma sözlüğü.
+            settings (dict, optional): Yapılandırma sözlüğü.
         """
         self.config = MeasurementConfig()
+        if settings:
+            self.update_settings(settings)
 
     def update_settings(self, settings: Dict[str, Any]) -> None:
         """
         Analiz parametrelerini çalışma zamanında günceller.
         
         Args:
-            settings (dict): Yeni yapılandırma sözlüğü.
+            settings (dict): Yeni yapılandırma sözlüğü (tüm ayarlar veya 'analysis' bölümü).
         """
-        pass
+        # Gelen sözlüğün yapısına göre 'analysis' bölümünü bul
+        analysis = settings.get('analysis', settings) if 'analysis' in settings or 'hardware' in settings else settings
+        
+        if not isinstance(analysis, dict):
+            return
+
+        # Yapılandırma değerlerini güvenli bir şekilde aktar
+        if 'box_long_mm' in analysis:
+            self.config.box_long_mm = float(analysis['box_long_mm'])
+        if 'box_short_mm' in analysis:
+            self.config.box_short_mm = float(analysis['box_short_mm'])
+        if 'apple_class_id' in analysis:
+            self.config.apple_class_id = int(analysis['apple_class_id'])
+        if 'box_class_id' in analysis:
+            self.config.box_class_id = int(analysis['box_class_id'])
+        if 'ar_threshold' in analysis:
+            self.config.ar_threshold = float(analysis['ar_threshold'])
+        if 'min_mask_area_px' in analysis:
+            self.config.min_mask_area_px = float(analysis['min_mask_area_px'])
 
     def get_scale_from_detections(self, image_width: int, image_height: int, detections: List[Dict]) -> float:
         """

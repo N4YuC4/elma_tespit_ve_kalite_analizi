@@ -44,6 +44,11 @@ class SettingsManager:
         self.filepath: str = os.path.join(base_path, filename)
         self.settings: Dict[str, Any] = self.load()
 
+    @property
+    def config(self) -> Dict[str, Any]:
+        """Ayarlar sözlüğüne 'config' ismiyle erişim sağlar (Geriye dönük uyumluluk)."""
+        return self.settings
+
     def load(self) -> Dict[str, Any]:
         """
         Ayar dosyasını YAML'dan yükler veya dosya yoksa varsayılanları döndürür.

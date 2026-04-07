@@ -70,92 +70,28 @@ class YoloWorker(QThread):
     Derin öğrenme çıkarımını arka planda yürüterek kullanıcı arayüzünün (UI) 
     donmasını önler.
     """
-    finished = pyqtSignal(object, list)  # (np.ndarray, List[Dict])
+    finished = pyqtSignal(int, object, list)  # (session_idx, np.ndarray, List[Dict])
     error = pyqtSignal(str)
 
-    def __init__(self, predictor: YoloPredictor, source: Union[str, np.ndarray]) -> None:
+    def __init__(self, predictor: YoloPredictor, source: Union[str, np.ndarray], session_idx: int) -> None:
         """
         YOLO işçisini başlatır.
         
         Args:
             predictor (YoloPredictor): YOLO modeli için sarmalayıcı sınıf.
             source (Union[str, np.ndarray]): Görüntü yolu veya BGR dizisi.
+            session_idx (int): Hangi oturuma ait olduğunu tutan kimlik.
         """
         super().__init__()
         self.predictor = predictor
         self.source = source
+        self.session_idx = session_idx
 
     def run(self) -> None:
         """Tespit hattını yürütür ve sonuç sinyalini yayınlar."""
         try:
             image, detections = self.predictor.detect_apples(self.source)
-            self.finished.emit(image, detections)
-        except Exception as e:
-            self.error.emit(str(e))
-
-class AnalysisWorker(QThread):
-    """
-    İşlemci veya grafik birimi yoğunluklu renk ve boyut analizi yapan işçi sınıfı.
-    
-    ColorAnalyzer ve SizeAnalyzer mantığını ayrı bir iş parçacığında çalıştırarak 
-    arayüz gecikmelerini önler. Her YOLO tespitini işler ve toplu sonuçları yayınlar.
-    
-    Signals:
-        finished (list): İşlenmiş sonuç listesi ile yayınlanır.
-        error (str): Kritik hata durumunda yayınlanır.
-    """
-    finished = pyqtSignal(list)
-    error = pyqtSignal(str)
-
-    def __init__(self, analyzer: 'ColorAnalyzer', size_analyzer: 'SizeAnalyzer', 
-                 image: np.ndarray, detections: list) -> None:
-        """
-        Analiz işçisini başlatır.
-        
-        Args:
-            analyzer (ColorAnalyzer): CIEDE2000 renk analizi köprüsü.
-            size_analyzer (SizeAnalyzer): Nesne boyutlarını hesaplayan modül.
-            image (np.ndarray): Kaynak BGR görüntüsü.
-            detections (list): YOLO sonuçları [x1, y1, x2, y2, conf, cls].
-        """
-        super().__init__()
-        self.analyzer = analyzer
-        self.size_analyzer = size_analyzer
-        self.image = image
-        self.detections = detections
-
-    def run(self) -> None:
-        """Tüm tespit edilen nesneler için analiz hattını yürütür."""
-        try:
-            h, w = self.image.shape[:2]
-            scale_mm_per_px = self.size_analyzer.get_scale_from_detections(w, h, self.detections)
-            
-            apple_counter = 1
-            for det in self.detections:
-                cls_name = det.get('name', '').lower()
-                is_apple = any(kw in cls_name for kw in ['elma', 'apple'])
-                
-                if is_apple:
-                    # Kimlik ata
-                    if 'id' not in det:
-                        det['id'] = apple_counter
-                        apple_counter += 1
-                    
-                    # Boyutu hesapla
-                    if 'size_mm' not in det:
-                        if 'mask' in det:
-                            det['size_mm'] = self.size_analyzer.measure_apple(det['mask'], self.image.shape, scale_mm_per_px)
-                        else:
-                            det['size_mm'] = 0.0
-
-                    if not det.get('is_ref', False):
-                        feature = self.analyzer.extract_features(self.image, det['box'])
-                        if feature is not None:
-                            quality, score = self.analyzer.classify(feature)
-                            det['quality'] = quality
-                            det['score'] = score
-                            det['feature'] = feature # Ham LAB [L, a, b] değerlerini sakla
-            self.finished.emit(self.detections)
+            self.finished.emit(self.session_idx, image, detections)
         except Exception as e:
             self.error.emit(str(e))
 
@@ -266,7 +202,7 @@ class MainWindow(QMainWindow):
         
         self.predictor = YoloPredictor(model_path=model_path, use_gpu=use_gpu)
         self.analyzer = ColorAnalyzer()
-        self.size_analyzer = SizeAnalyzer()
+        self.size_analyzer = SizeAnalyzer(self.settings_manager.settings)
         self.stats_manager = StatsManager()
         self.camera_manager = CameraManager(self.settings_manager)
         
@@ -774,7 +710,7 @@ class MainWindow(QMainWindow):
         self.update_stats_ui()
 
     def _update_size_stats_ui(self):
-        stats = self._get_size_stats_data()
+        stats = self._get_size_stats_data(self.detections)
         if not stats: return
         
         size_html = f"<div style='margin-top:10px; padding-top:10px; border-top:1px solid #555;'><h3 style='color:#E67E22; margin-bottom:5px;'>Boyut İstatistikleri (Mevcut Görsel)</h3>"
@@ -789,9 +725,9 @@ class MainWindow(QMainWindow):
         current_text = self.label_stats_content.text()
         self.label_stats_content.setText(current_text + size_html)
 
-    def _get_size_stats_data(self) -> Optional[Dict[str, Any]]:
+    def _get_size_stats_data(self, detections: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         sizes = []
-        for det in self.detections:
+        for det in detections:
             if 'size_mm' in det and det['size_mm'] > 0:
                 sizes.append(det['size_mm'])
         
@@ -808,17 +744,17 @@ class MainWindow(QMainWindow):
             'avg': np.mean(sizes_arr)
         }
 
-    def _export_to_txt(self, detections: List[Dict[str, Any]], counts: Dict[str, int]) -> None:
+    def _export_to_txt(self, session_idx: int, detections: List[Dict[str, Any]], counts: Dict[str, int]) -> None:
         if not self._current_export_dir: return
         
-        if self.current_session_index < 0 or self.current_session_index >= len(self.image_sessions): return
-        session = self.image_sessions[self.current_session_index]
+        if session_idx < 0 or session_idx >= len(self.image_sessions): return
+        session = self.image_sessions[session_idx]
         file_path = session['file_path']
         base_name = os.path.splitext(os.path.basename(file_path))[0]
         
         export_path = os.path.join(self._current_export_dir, f"{base_name}_analiz.txt")
         
-        size_stats = self._get_size_stats_data()
+        size_stats = self._get_size_stats_data(detections)
         
         lines = []
         # --- BAŞLIK BLOKU (Makine Tarafından Okunabilir) ---
@@ -832,7 +768,10 @@ class MainWindow(QMainWindow):
         lines.append(f"{'ID':<5} | {'Kalite':<10} | {'Boyut_mm':<10}")
         lines.append("-" * 30)
         for det in sorted([d for d in detections if 'id' in d], key=lambda x: x['id']):
-            lines.append(f"{det['id']:<5} | {det.get('quality', 'N/A'):<10} | {det.get('size_mm', 0.0):<10.2f}")
+            q_val = det.get('quality', 'N/A')
+            is_ref = det.get('is_ref', False)
+            display_q = f"{q_val} (Ref)" if is_ref else q_val
+            lines.append(f"{det['id']:<5} | {display_q:<10} | {det.get('size_mm', 0.0):<10.2f}")
         lines.append("-" * 40)
         
         # --- ÖZET İSTATİSTİK BLOKU (Makine Tarafından Okunabilir) ---
@@ -878,25 +817,36 @@ class MainWindow(QMainWindow):
             self._is_batch_active = False
             self.btn_yolo.setEnabled(True)
             self.ref_group.setEnabled(True)
+            self.add_log("Tüm görsellerin segmentasyonu tamamlandı.")
             return
         next_idx = self._batch_queue.pop(0)
-        self.switch_session(next_idx)
         source = self.image_sessions[next_idx]['file_path']
         if "captured_" in source: source = self.image_sessions[next_idx]['raw_image']
-        self.yolo_worker = YoloWorker(self.predictor, source)
+        self.yolo_worker = YoloWorker(self.predictor, source, next_idx)
         self.yolo_worker.finished.connect(self.on_yolo_finished)
         self.yolo_worker.error.connect(lambda err: self.add_log(f"<span style='color: #E74C3C;'>YOLO Hatası: {err}</span>"))
         self.yolo_worker.start()
 
-    def on_yolo_finished(self, image: np.ndarray, detections: List[Dict[str, Any]]) -> None:
-        self.raw_image, self.detections = image, detections
-        for det in self.detections:
+    def on_yolo_finished(self, session_idx: int, image: np.ndarray, detections: List[Dict[str, Any]]) -> None:
+        apple_id_counter = 1
+        for det in detections:
             det['quality'] = 'unclassified'
             det['is_ref'] = False
-        if 0 <= self.current_session_index < len(self.image_sessions):
-            self.image_sessions[self.current_session_index]['detections'] = self.detections
-        self.update_visualization()
-        self.update_stats_ui()
+            cls_name = det.get('name', '').lower()
+            if any(kw in cls_name for kw in ['elma', 'apple']):
+                det['id'] = apple_id_counter
+                apple_id_counter += 1
+                
+        if 0 <= session_idx < len(self.image_sessions):
+            self.image_sessions[session_idx]['detections'] = detections
+            
+        # Sadece güncel görüntülenen resmi analiz ediyorsa UI'ı güncelle
+        if session_idx == self.current_session_index:
+            self.raw_image = image
+            self.detections = detections
+            self.update_visualization()
+            self.update_stats_ui()
+            
         if self._is_batch_active: QTimer.singleShot(100, self._process_next_batch_yolo)
 
     def update_visualization(self) -> None:
@@ -945,6 +895,32 @@ class MainWindow(QMainWindow):
 
         self._is_batch_active = True
         self._batch_queue = list(range(len(self.image_sessions)))
+        self._process_image_for_analysis()
+
+    def _process_image_for_analysis(self) -> None:
+        if not self._batch_queue:
+            self._is_batch_active = False
+            self.add_log("Tüm analizler tamamlandı.")
+            return
+            
+        session_idx = self._batch_queue.pop(0)
+        session = self.image_sessions[session_idx]
+        
+        # Analiz hazırlık kontrolü (min 2 per class)
+        if not self._check_session_readiness(session):
+            self.add_log(f"Atlanıyor: Görsel {session_idx+1} için yeterli referans yok (Sınıf başı min 2).")
+            # Bir sonrakine geç
+            QTimer.singleShot(10, self._process_image_for_analysis)
+            return
+
+        self._processing_session_idx = session_idx
+        
+        # Analizör referanslarını bu görsele göre ayarla
+        self.analyzer.clear_all_references()
+        for cls, features in session.get('selected_refs', {}).items():
+            for feat in features:
+                self.analyzer.add_reference(cls, feat)
+        
         self._process_next_batch_analysis()
 
     def _process_next_batch_analysis(self) -> None:
@@ -953,27 +929,64 @@ class MainWindow(QMainWindow):
         
         Sistem kaynaklarını verimli kullanmak için batch (toplu) işleme yapar.
         """
-        if not self._is_batch_active or not self.detections:
-            self.on_analysis_finished(self.detections)
+        if not self._is_batch_active:
             return
             
-        unprocessed = [d for d in self.detections if d.get('quality') == 'unclassified']
+        idx = self._processing_session_idx
+        if getattr(self, '_processing_session_idx', None) is None or idx >= len(self.image_sessions) or idx < 0:
+            self._process_image_for_analysis()
+            return
+            
+        session = self.image_sessions[idx]
+        session_dets = session.get('detections', [])
+        
+        if not session_dets:
+            self.on_analysis_finished(idx, session_dets)
+            return
+            
+        # İşlenmemişleri bul: (Sınıfı belli değilse VEYA (Referans olup henüz ID/Boyut atanmamışsa))
+        unprocessed = [d for d in session_dets if d.get('quality') == 'unclassified' or (d.get('is_ref') and 'id' not in d)]
+        
         if not unprocessed:
-            self.on_analysis_finished(self.detections)
+            self.on_analysis_finished(idx, session_dets)
             return
 
         batch_size = 5
         current_batch = unprocessed[:batch_size]
         
+        # Görüntü boyutları ve ölçeklendirme
+        raw_img = session['raw_image']
+        h, w = raw_img.shape[:2]
+        scale_mm_per_px = self.size_analyzer.get_scale_from_detections(w, h, session_dets)
+        
         # Batch analizi başlat
+        apple_counter = 1
+        # Mevcut ID'leri bul
+        existing_ids = [d['id'] for d in session_dets if 'id' in d]
+        if existing_ids: apple_counter = max(existing_ids) + 1
+
         for det in current_batch:
-            # Öznitelik çıkarımı ve kalite sınıflandırma
-            feature = self.analyzer.extract_features(self.raw_image, det['box'])
-            if feature is not None:
-                quality, score = self.analyzer.classify(feature)
-                det['quality'], det['feature'], det['score'] = quality, feature, score
-            else:
-                det['quality'] = 'hata'
+            # 1. Kimlik Ata (Eğer yoksa)
+            cls_name = det.get('name', '').lower()
+            if any(kw in cls_name for kw in ['elma', 'apple']):
+                if 'id' not in det:
+                    det['id'] = apple_counter
+                    apple_counter += 1
+                
+                # 2. Boyut Analizi
+                if 'mask' in det:
+                    det['size_mm'] = self.size_analyzer.measure_apple(det['mask'], (h, w), scale_mm_per_px)
+                else:
+                    det['size_mm'] = 0.0
+
+            # 3. Renk ve Kalite Analizi (Referans değilse)
+            if not det.get('is_ref', False):
+                feature = self.analyzer.extract_features(raw_img, det['box'])
+                if feature is not None:
+                    quality, score = self.analyzer.classify(feature)
+                    det['quality'], det['feature'], det['score'] = quality, feature, score
+                else:
+                    det['quality'] = 'hata'
                 
         # Bir sonraki batch için devam et
         QTimer.singleShot(10, self._process_next_batch_analysis)
@@ -992,7 +1005,10 @@ class MainWindow(QMainWindow):
             item_id.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             
             q_val = det.get('quality', 'unclassified')
-            item_q = QTableWidgetItem(q_val)
+            is_ref = det.get('is_ref', False)
+            display_q = f"{q_val} (Ref)" if is_ref else q_val
+            
+            item_q = QTableWidgetItem(display_q)
             item_q.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             
             size_val = det.get('size_mm', 0.0)
@@ -1008,24 +1024,27 @@ class MainWindow(QMainWindow):
             self.table_apples.setItem(row, 1, item_q)
             self.table_apples.setItem(row, 2, item_size)
             
-    def on_analysis_finished(self, detections: List[Dict[str, Any]]) -> None:
-        self.detections = detections
+    def on_analysis_finished(self, session_idx: int, detections: List[Dict[str, Any]]) -> None:
         counts = {'Yüksek': 0, 'Orta': 0, 'Düşük': 0}
         
-        for det in self.detections:
+        for det in detections:
             q = det.get('quality', 'unclassified')
             if q in counts: counts[q] += 1
                 
-        if 0 <= self.current_session_index < len(self.image_sessions):
-            self.image_sessions[self.current_session_index]['quality_results'] = counts
+        if 0 <= session_idx < len(self.image_sessions):
+            self.image_sessions[session_idx]['quality_results'] = counts
             
-        self.update_visualization()
-        self._update_apple_table()
-        self._update_stats_ui(counts)
-        self._update_size_stats_ui()
-        self._export_to_txt(detections, counts)
+        self._export_to_txt(session_idx, detections, counts)
+        
+        # Eğer aktif görsel ise anlık ui'yi güncelle
+        if session_idx == self.current_session_index:
+            self.detections = detections
+            self.update_visualization()
+            self._update_apple_table()
+            self._update_stats_ui(counts)
+            self._update_size_stats_ui()
 
-        if self._is_batch_active: QTimer.singleShot(100, self._process_next_batch_analysis)
+        if self._is_batch_active: QTimer.singleShot(100, self._process_image_for_analysis)
 
     def _get_image_render_data(self) -> Optional[Dict[str, Any]]:
         """Görüntüleme alanındaki görüntünün ölçeğini ve ofsetini hesaplar."""
@@ -1116,7 +1135,9 @@ class MainWindow(QMainWindow):
         sel_class = "Yüksek"
         if self.radio_mid.isChecked(): sel_class = "Orta"
         elif self.radio_low.isChecked(): sel_class = "Düşük"
-        if len(self.selected_refs[sel_class]) >= 3: return
+        if len(self.selected_refs[sel_class]) >= 3: 
+            self.add_log(f"Uyarı: '{sel_class}' sınıfı için maksimum 3 referans seçilebilir.")
+            return
         
         if self.raw_image is not None:
             feature = self.analyzer.extract_features(self.raw_image, det['box'])
@@ -1130,9 +1151,26 @@ class MainWindow(QMainWindow):
         """Referans değişimi sonrası UI etiketlerini ve durumunu senkronize eder."""
         total = sum(len(v) for v in self.selected_refs.values())
         self.label_ref_status.setText(f"Referanslar: {total} Seçildi")
-        self.btn_analyze.setEnabled(total >= 2)
+        
+        # Her sınıf için en az 2 referans kontrolü
+        is_ready = self._check_session_readiness(self.image_sessions[self.current_session_index] if self.current_session_index >= 0 else {})
+        self.btn_analyze.setEnabled(is_ready)
+        
         self.update_visualization()
         self.update_stats_ui()
+
+    def _check_session_readiness(self, session: Dict[str, Any]) -> bool:
+        """
+        Bir oturumun analiz için gerekli minimum referans kriterlerini sağlayıp sağlamadığını kontrol eder.
+        Kriter: Yüksek, Orta ve Düşük sınıflarının her biri için en az 2 referans.
+        """
+        refs = session.get('selected_refs', {})
+        if not refs: return False
+        
+        for cls in ['Yüksek', 'Orta', 'Düşük']:
+            if len(refs.get(cls, [])) < 2:
+                return False
+        return True
 
     def resizeEvent(self, event: Any) -> None:
         """Pencere yeniden boyutlandırmayı mevcut görselleştirmeyi ölçeklendirerek yönetir."""
