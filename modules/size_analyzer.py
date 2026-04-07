@@ -1,3 +1,12 @@
+"""
+# size_analyzer.py
+
+Bu modül, yazılımdaki elmaları çevreleyen piksellerden fiziksel gerçek dünya boyutlarına (mm) 
+dönüştürme işlemlerini gerçekleştirir. Algılanan standart bir plastik elma kasasını referans alır 
+(örneğin kasanın uzunluğunu bilindiği için), kameranın uzaklığına göre mm piksel oranını hesaplar 
+ve bu oranı kullanarak elmaları mm cinsinden ölçer (elips çapı vb. özelliklerini kullanarak).
+"""
+
 import cv2
 import numpy as np
 import math

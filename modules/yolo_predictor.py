@@ -1,3 +1,12 @@
+"""
+# yolo_predictor.py
+
+Bu modül, elma ve kasaların görüntü üzerinde nerede olduklarını bulmak (tespit) 
+ve sınırlarını çizmek (segmentasyon) için kullanılanapay zeka modelini (YOLOv8) yönetir. 
+Görüntüyü veya resmi alır, sinir ağına sokar, nesnelerin koordinatlarını, 
+güven skorlarını ve maskelerini çıkarıp ana sisteme iletir.
+"""
+
 import os
 import cv2
 import numpy as np

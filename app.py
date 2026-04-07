@@ -1,14 +1,15 @@
 """
-Endüstriyel Elma Tespit ve Kalite Analiz Sistemi - Ana Giriş Noktası.
+# app.py
 
-Bu modül, fiziksel veya emüle edilmiş donanım ortamını başlatır ve ana GUI 
-uygulamasını çalıştırır. Proje yollarının doğru ayarlanmasını sağlar ve 
-uygulama yaşam döngüsünü yönetir.
+Bu modül, uygulamanın (Endüstriyel Elma Tespit ve Kalite Analiz Sistemi) ana dosyasidir.
+Program ilk çalıştırıldığında bu dosya çalışır (entry point). 
+Arayüzü (GUI) başlatır, ekranın boyutlanması, gerekli sistem yollarının(path) eklenmesi
+ve asıl ana pencerenin (MainWindow) ekranda gösterilmesini sağlar.
 """
 
 import sys
 import os
-from PyQt6.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication
 
 # Proje kök dizinini yola ekle
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -35,7 +36,7 @@ def main() -> None:
     window = MainWindow()
     window.show()
     
-    sys.exit(app.exec())
+    sys.exit(app.exec_())
 
 if __name__ == "__main__":
     main()

@@ -1,3 +1,13 @@
+"""
+# camera_interface.py
+
+Bu modül, donanımdan bağımsız bir Kamera (CameraBase) şablonu (soyut sınıf) tanımlar.
+Yani hangi marka veya tip kamera eklenirse eklensin (örneğin sıradan bir webcam veya 
+pahalı bir fabrika kamerası), hepsi bu modülde belirlenmiş olan standart fonksiyonları 
+(açma, kapama, görüntü alma, pozlama ayarı vs.) mutlaka içermek zorundadır. Bu sayede 
+sistem, bağlanan kameranın detayını bilmeden onunla standart bir şekilde çalışabilir.
+"""
+
 from abc import ABC, abstractmethod
 from typing import Optional, Tuple
 import numpy as np

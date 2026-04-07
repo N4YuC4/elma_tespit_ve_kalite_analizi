@@ -1,3 +1,12 @@
+"""
+# hik_camera.py
+
+Bu modül, doğrudan HikRobot marka (ya da MVS SDK uyumlu) endüstriyel kameralarla 
+iletişim kuran çekirdek donanım sürücüsüdür. Kameranın donanımsal renk dengesini, 
+kazancını, pozlamasını asamble olarak yönetir, görüntüleri yüksek hızda RAW formatından 
+yazılımın işleyebileceği (BGR) renklere dönüştürür.
+"""
+
 import sys
 import os
 from typing import TYPE_CHECKING, Optional, Tuple, Any

@@ -1,13 +1,22 @@
+"""
+# settings_dialog.py
+
+Bu modül, sistemin genel ayarlar penceresini kontrol eder. Hangi kamera tipinin kullanılacağı 
+(standart web kamerası veya endüstriyel HikRobot), SDK (kütüphane) dosya konumu, bağlanan kameranın 
+seri numarası ve son analizlerin GPU ile hızlandırılıp hızlandırılmayacağı gibi uygulamaya dair 
+genel konfigürasyon işlemlerini almak - kaydetmek üzere tasarlanmıştır.
+"""
+
 from typing import Optional, TYPE_CHECKING, List, Dict, Any
 if TYPE_CHECKING:
     from modules.settings_manager import SettingsManager
 
-from PyQt6.QtWidgets import (
+from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QRadioButton, QWidget,
     QLabel, QLineEdit, QPushButton, QFileDialog, QButtonGroup, 
     QCheckBox, QMessageBox, QMenu
 )
-from PyQt6.QtCore import Qt
+from PyQt5.QtCore import Qt
 
 class SettingsDialog(QDialog):
     """
@@ -147,7 +156,7 @@ class SettingsDialog(QDialog):
             action = menu.addAction(f"{dev['model']} (SN: {dev['sn']})")
             action.setData(dev['sn'])
             
-        action = menu.exec(self.btn_scan.mapToGlobal(self.btn_scan.rect().bottomLeft()))
+        action = menu.exec_(self.btn_scan.mapToGlobal(self.btn_scan.rect().bottomLeft()))
         if action:
             self.edit_serial_no.setText(action.data())
 

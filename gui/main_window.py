@@ -1,18 +1,29 @@
+"""
+# main_window.py
+
+Bu modül, uygulamanın ana kullanıcı arayüzünü (GUI) oluşturan dosyadır.
+Kullanıcının gördüğü butonlar, resim galerisi, ayarlar ve sonuçların gösterildiği ekranları içerir.
+Ayrıca kamera işlemleri, YOLOv8 ile görüntü analizi veya boyut işleme gibi diğer çekirdek alt 
+modüllerin birbirleriyle nasıl konuşacağını ve UI bileşenlerini nasıl güncelleyeceğini kontrol eder.
+Oturum takibini ve çoklu işlemleri (threads) koordine eder.
+"""
+
 import os
 import sys
 import time
 from typing import List, Dict, Tuple, Optional, Union, Any, TYPE_CHECKING
 import cv2
 import numpy as np
-from PyQt6.QtWidgets import (
+from PyQt5.QtWidgets import (
     QMainWindow, QFileDialog, QMessageBox, QTableWidgetItem, 
     QWidget, QHBoxLayout, QToolButton, QPushButton, QLabel, 
     QTableWidget, QHeaderView, QRadioButton, QMenu, QButtonGroup,
-    QScrollArea, QVBoxLayout, QComboBox, QFrame, QStatusBar, QDialog, QTextEdit
+    QScrollArea, QVBoxLayout, QComboBox, QFrame, QStatusBar, QDialog, QTextEdit,
+    QAction
 )
-from PyQt6.QtGui import QImage, QPixmap, QIcon, QAction, QPaintEvent
-from PyQt6.QtCore import Qt, QByteArray, QTimer, pyqtSignal, QThread, QSize
-from PyQt6 import uic
+from PyQt5.QtGui import QImage, QPixmap, QIcon, QPaintEvent
+from PyQt5.QtCore import Qt, QByteArray, QTimer, pyqtSignal, QThread, QSize
+from PyQt5 import uic
 from datetime import datetime
 
 if TYPE_CHECKING:
@@ -25,7 +36,7 @@ from modules.settings_manager import SettingsManager
 from modules.size_analyzer import SizeAnalyzer
 from modules.camera_manager import CameraManager
 from gui.settings_dialog import SettingsDialog
-from PyQt6.QtWidgets import QDialog, QTextEdit
+from PyQt5.QtWidgets import QDialog, QTextEdit
 
 class LogDialog(QDialog):
     """
@@ -264,8 +275,8 @@ class MainWindow(QMainWindow):
         
         # Rapor etiketinin genişleyebildiğinden ve zengin metin kullanabildiğinden emin ol
         self.label_stats_content.setWordWrap(True)
-        self.label_stats_content.setTextFormat(Qt.TextFormat.RichText)
-        self.label_stats_content.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        self.label_stats_content.setTextFormat(Qt.RichText)
+        self.label_stats_content.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
         
         # Sağ Panele Elma Boyut Tablosu Ekle
         self.table_apples = QTableWidget()
@@ -312,7 +323,7 @@ class MainWindow(QMainWindow):
         self.radio_source_cam.toggled.connect(self.toggle_source_mode)
         
         # btn_load'u Hibrit Yükleyiciye Dönüştür
-        from PyQt6.QtWidgets import QMenu
+        from PyQt5.QtWidgets import QMenu
         self.load_menu = QMenu(self)
         action_files = self.load_menu.addAction("Dosya(ları) Ekle")
         action_folder = self.load_menu.addAction("Klasör Ekle")
@@ -321,14 +332,14 @@ class MainWindow(QMainWindow):
         self.btn_load.setMenu(self.load_menu)
         self.btn_load.setStyleSheet("QPushButton::menu-indicator { image: none; }") # Temiz, premium görünüm
         
-        from PyQt6.QtWidgets import QStyle
-        self.icon_open = self.style().standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton)
-        self.icon_cam = self.style().standardIcon(QStyle.StandardPixmap.SP_DialogOkButton)
+        from PyQt5.QtWidgets import QStyle
+        self.icon_open = self.style().standardIcon(QStyle.SP_DialogOpenButton)
+        self.icon_cam = self.style().standardIcon(QStyle.SP_DialogOkButton)
         
         self.btn_load.setIcon(self.icon_open)
-        self.btn_yolo.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
-        self.btn_analyze.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogContentsView))
-        self.btn_reset.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
+        self.btn_yolo.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+        self.btn_analyze.setIcon(self.style().standardIcon(QStyle.SP_FileDialogContentsView))
+        self.btn_reset.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
         
         self.class_group = QButtonGroup(self)
         self.class_group.addButton(self.radio_high, 0)
@@ -498,7 +509,7 @@ class MainWindow(QMainWindow):
             h, w, ch = frame_disp.shape
             # memoryview tipini bytes'a çevirerek Pyright uyarısını gideriyoruz
             q_img = QImage(bytes(frame_disp.data), w, h, ch * w, QImage.Format.Format_BGR888)
-            pixmap = QPixmap.fromImage(q_img).scaled(self.image_display.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            pixmap = QPixmap.fromImage(q_img).scaled(self.image_display.size(), Qt.KeepAspectRatio)
             self.image_display.setPixmap(pixmap)
             self.raw_image = frame 
         finally:
@@ -622,7 +633,7 @@ class MainWindow(QMainWindow):
         h, w = img.shape[:2]
         thumb_size = 90
         q_img = QImage(bytes(img.data), w, h, 3 * w, QImage.Format.Format_BGR888)
-        pixmap = QPixmap.fromImage(q_img).scaled(thumb_size, thumb_size, Qt.AspectRatioMode.KeepAspectRatio)
+        pixmap = QPixmap.fromImage(q_img).scaled(thumb_size, thumb_size, Qt.KeepAspectRatio)
         btn = QToolButton()
         btn.setIcon(QIcon(pixmap))
         btn.setIconSize(QSize(thumb_size, thumb_size))
@@ -882,7 +893,7 @@ class MainWindow(QMainWindow):
 
         img_rgb = cv2.cvtColor(img_draw, cv2.COLOR_BGR2RGB)
         q_img = QImage(img_rgb.data, img_rgb.shape[1], img_rgb.shape[0], img_rgb.shape[1]*3, QImage.Format.Format_RGB888)
-        self.image_display.setPixmap(QPixmap.fromImage(q_img).scaled(self.image_display.size(), Qt.AspectRatioMode.KeepAspectRatio))
+        self.image_display.setPixmap(QPixmap.fromImage(q_img).scaled(self.image_display.size(), Qt.KeepAspectRatio))
 
     def run_analysis(self) -> None:
         if not self.image_sessions: return
@@ -1002,23 +1013,23 @@ class MainWindow(QMainWindow):
         
         for row, det in enumerate(valid_apples):
             item_id = QTableWidgetItem(str(det['id']))
-            item_id.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_id.setTextAlignment(Qt.AlignCenter)
             
             q_val = det.get('quality', 'unclassified')
             is_ref = det.get('is_ref', False)
             display_q = f"{q_val} (Ref)" if is_ref else q_val
             
             item_q = QTableWidgetItem(display_q)
-            item_q.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_q.setTextAlignment(Qt.AlignCenter)
             
             size_val = det.get('size_mm', 0.0)
             item_size = QTableWidgetItem(f"{size_val:.1f}")
-            item_size.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_size.setTextAlignment(Qt.AlignCenter)
             
             # isteğe bağlı renklendirme
-            if q_val == 'Yüksek': item_q.setForeground(Qt.GlobalColor.green)
-            elif q_val == 'Düşük': item_q.setForeground(Qt.GlobalColor.red)
-            elif q_val == 'Orta': item_q.setForeground(Qt.GlobalColor.cyan)
+            if q_val == 'Yüksek': item_q.setForeground(Qt.green)
+            elif q_val == 'Düşük': item_q.setForeground(Qt.red)
+            elif q_val == 'Orta': item_q.setForeground(Qt.cyan)
             
             self.table_apples.setItem(row, 0, item_id)
             self.table_apples.setItem(row, 1, item_q)
@@ -1066,7 +1077,7 @@ class MainWindow(QMainWindow):
         if not self.detections or self.raw_image is None: return
         
         # Küresel koordinatları Yerel (image_display) koordinatlara dönüştür
-        pos = self.image_display.mapFromGlobal(event.globalPosition().toPoint())
+        pos = self.image_display.mapFromGlobal(event.globalPos())
         render = self._get_image_render_data()
         if not render: return
 

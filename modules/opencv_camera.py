@@ -1,3 +1,13 @@
+"""
+# opencv_camera.py
+
+Bu modül, standart USB web kameraları veya dizüstü bilgisayarların yerleşik kameraları
+üzerinden görüntü almak için kullanılır. Eğer sistemde endüstriyel HikRobot kamerası
+yoksa (veya test ortamındaysak), uygulama otomatik/manual olarak bu sınıfa düşer ve 
+OpenCV metotlarını (cv2.VideoCapture) kullanarak standart video akışı sağlar. 
+Yüksek düzey pozlama veya renk ayarı gibi özellikleri simüle eder veya yok sayar.
+"""
+
 import cv2
 import numpy as np
 from typing import Tuple, Optional

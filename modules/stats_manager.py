@@ -1,3 +1,14 @@
+"""
+# stats_manager.py
+
+Bu modül, analiz süreci sonucunda ortaya çıkan verilerin bir araya getirilmesini,
+sayılmasını ve analiz edilmesini (istatistik/raporlanması) yönetir. Kaç tane Yüksek, 
+Orta, Düşük kalite elma olduğunu tutar, bunların kendi sınıfları içerisindeki renksel homojenlik 
+(sapma oranları) istatistiklerini formüle eder ve bu sayısal verileri hem kullanıcı arayüzü 
+için HTML olarak dışarı sunar hem de .txt formatında dosyaya dökülme işlemleri sırasında 
+tabanlı bir depo görevi görür.
+"""
+
 from datetime import datetime
 import numpy as np
 from typing import Optional, List, Dict, Any, Tuple

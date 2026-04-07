@@ -1,6 +1,16 @@
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
+"""
+# camera_control_dialog.py
+
+Bu modül, fiziksel endüstriyel kameranın (özellikle HikRobot gibi gelişmiş donanımların) canlı
+görüntü ayarlarının yapıldığı pencereyi barındırır. Pozlama süresi (exposure), kazanç (gain), 
+kırmızı ve mavi kanal ayarı (white balance) gibi donanımsal ayarları, kullanıcının kaydırıcılarla 
+oynadıkça anlık olarak cihazla senkronize formda ayarlamasını sağlar. Ayrıca "otomatik optimize et"
+butonu da buradadır.
+"""
+
+from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QPushButton, QSlider, QDoubleSpinBox, QGroupBox)
-from PyQt6.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt, QTimer
 from typing import Optional, TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -100,7 +110,7 @@ class CameraControlDialog(QDialog):
             exp_group = QGroupBox("Pozlama (Exposure)")
             exp_layout = QVBoxLayout()
             self.lbl_exp = QLabel("Süre (ms):")
-            self.slider_exp = QSlider(Qt.Orientation.Horizontal)
+            self.slider_exp = QSlider(Qt.Horizontal)
             self.spin_exp = QDoubleSpinBox()
             self.spin_exp.setDecimals(1)
             self.spin_exp.setSuffix(" us")
@@ -119,7 +129,7 @@ class CameraControlDialog(QDialog):
             gain_group = QGroupBox("Kazanç (Gain)")
             gain_layout = QVBoxLayout()
             self.lbl_gain = QLabel("Değer (dB):")
-            self.slider_gain = QSlider(Qt.Orientation.Horizontal)
+            self.slider_gain = QSlider(Qt.Horizontal)
             self.spin_gain = QDoubleSpinBox()
             self.spin_gain.setDecimals(2)
             self.spin_gain.setSuffix(" dB")
@@ -140,7 +150,7 @@ class CameraControlDialog(QDialog):
             
             # Red
             self.lbl_red = QLabel("Kırmızı Kanal:")
-            self.slider_red = QSlider(Qt.Orientation.Horizontal)
+            self.slider_red = QSlider(Qt.Horizontal)
             self.slider_red.setRange(0, 400) # 0.0 to 4.0
             self.slider_red.valueChanged.connect(self.on_wb_changed)
             wb_layout.addWidget(self.lbl_red)
@@ -148,7 +158,7 @@ class CameraControlDialog(QDialog):
             
             # Blue
             self.lbl_blue = QLabel("Mavi Kanal:")
-            self.slider_blue = QSlider(Qt.Orientation.Horizontal)
+            self.slider_blue = QSlider(Qt.Horizontal)
             self.slider_blue.setRange(0, 400)
             self.slider_blue.valueChanged.connect(self.on_wb_changed)
             wb_layout.addWidget(self.lbl_blue)

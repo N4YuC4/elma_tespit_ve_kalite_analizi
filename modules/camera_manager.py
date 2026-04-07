@@ -1,3 +1,12 @@
+"""
+# camera_manager.py
+
+Bu modül, uygulamada kullanılacak kameranın başlatılması ve kontrolünden sorumludur. 
+Kullanıcının sistem ayarlarında (SettingsManager) seçtiği kamera türüne (Standart USB veya 
+Endüstriyel HikRobot) göre ilgili kamera sınıfını (OpenCVCamera veya HikCamera) oluşturur 
+ve uygulamanın kameraya tek bir ortak noktadan erişmesini sağlar.
+"""
+
 from typing import Optional, Tuple, TYPE_CHECKING
 try:
     from .settings_manager import SettingsManager

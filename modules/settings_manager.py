@@ -1,3 +1,11 @@
+"""
+# settings_manager.py
+
+Bu modül, projenin tüm kalıcı ayarlarının (settings.yaml) okunması ve yazılmasından 
+sorumludur. Kamera modeli, YOLO'nun ağırlığı, son açılan klasörün yolu veya GPU hızlandırmasının
+açık olup olmadığı gibi konfigürasyon bilgilerini saklar, yükler ve uygulamanın geneline sunar.
+"""
+
 import os
 import yaml
 from typing import Any, Optional, Dict

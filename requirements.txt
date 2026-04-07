@@ -1,7 +1,7 @@
-PyQt6
+PyQt5
 ultralytics
 opencv-python
 PyYAML
-qt6-applications
+qt5-applications
 scikit-image
 numpy
