@@ -125,7 +125,7 @@ QRadioButton::indicator {
 }
 
 /* Kalite Seçimi Renkleri */
-QRadioButton#radio_high { color: #27AE60; }
+QRadioButton#radio_high { color: #2ECC71; }
 QRadioButton#radio_mid { color: #F1C40F; }
 QRadioButton#radio_low { color: #E74C3C; }
 

@@ -41,7 +41,8 @@ class YoloPredictor:
         if os.path.exists(self.model_path):
             try:
                 self.model = YOLO(self.model_path)
-                print(f"Model yüklendi: {self.model_path} (GPU: {self.use_gpu})")
+                status = "Aktif" if self.use_gpu else "Pasif"
+                print(f"YOLO Modeli Yüklendi: {self.model_path} (GPU: {status})")
             except Exception as e:
                 print(f"Model yükleme hatası: {e}")
         else:

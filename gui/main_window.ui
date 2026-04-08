@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>1200</width>
-    <height>800</height>
+    <height>900</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -46,18 +46,6 @@
       </property>
       <layout class="QVBoxLayout" name="sidebar_layout">
        <property name="spacing">
-        <number>0</number>
-       </property>
-       <property name="leftMargin">
-        <number>0</number>
-       </property>
-       <property name="topMargin">
-        <number>0</number>
-       </property>
-       <property name="rightMargin">
-        <number>0</number>
-       </property>
-       <property name="bottomMargin">
         <number>0</number>
        </property>
        <item>
@@ -107,9 +95,6 @@
               <string>Görüntü Kaynağı</string>
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_source">
-              <property name="topMargin">
-               <number>0</number>
-              </property>
               <item>
                <widget class="QRadioButton" name="radio_source_file">
                 <property name="text">
@@ -138,6 +123,16 @@
             </widget>
            </item>
            <item>
+            <widget class="QPushButton" name="btn_camera_control">
+             <property name="text">
+              <string>Kamera Görüntü Ayarları</string>
+             </property>
+             <property name="visible">
+              <bool>false</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
             <widget class="QPushButton" name="btn_yolo">
              <property name="enabled">
               <bool>false</bool>
@@ -159,11 +154,11 @@
               <string>Referans Seçim Sınıfı</string>
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_ref">
-              <property name="topMargin">
-               <number>0</number>
-              </property>
               <item>
                <widget class="QRadioButton" name="radio_high">
+                <property name="styleSheet">
+                 <string notr="true">color: #2ECC71;</string>
+                </property>
                 <property name="text">
                  <string>Yüksek Kalite</string>
                 </property>
@@ -174,6 +169,9 @@
               </item>
               <item>
                <widget class="QRadioButton" name="radio_mid">
+                <property name="styleSheet">
+                 <string notr="true">color: #F1C40F;</string>
+                </property>
                 <property name="text">
                  <string>Orta Kalite</string>
                 </property>
@@ -181,6 +179,9 @@
               </item>
               <item>
                <widget class="QRadioButton" name="radio_low">
+                <property name="styleSheet">
+                 <string notr="true">color: #E74C3C;</string>
+                </property>
                 <property name="text">
                  <string>Düşük Kalite</string>
                 </property>
@@ -224,9 +225,6 @@
               <property name="leftMargin">
                <number>15</number>
               </property>
-              <property name="topMargin">
-               <number>0</number>
-              </property>
               <property name="rightMargin">
                <number>15</number>
               </property>
@@ -235,6 +233,9 @@
               </property>
               <item>
                <widget class="QLabel" name="label_high">
+                <property name="styleSheet">
+                 <string notr="true">color: #2ECC71; font-weight: bold;</string>
+                </property>
                 <property name="text">
                  <string>Yüksek Kalite: -</string>
                 </property>
@@ -242,6 +243,9 @@
               </item>
               <item>
                <widget class="QLabel" name="label_mid">
+                <property name="styleSheet">
+                 <string notr="true">color: #F1C40F; font-weight: bold;</string>
+                </property>
                 <property name="text">
                  <string>Orta Kalite: -</string>
                 </property>
@@ -249,6 +253,9 @@
               </item>
               <item>
                <widget class="QLabel" name="label_low">
+                <property name="styleSheet">
+                 <string notr="true">color: #E74C3C; font-weight: bold;</string>
+                </property>
                 <property name="text">
                  <string>Düşük Kalite: -</string>
                 </property>
@@ -257,7 +264,7 @@
               <item>
                <widget class="QLabel" name="label_ref_status">
                 <property name="text">
-                 <string>Referanslar: 0/9 Seçildi</string>
+                 <string>Referanslar: 0 Seçildi</string>
                 </property>
                </widget>
               </item>
@@ -315,6 +322,44 @@
          </property>
         </widget>
        </item>
+       <item>
+        <widget class="QScrollArea" name="gallery_scroll">
+         <property name="minimumSize">
+          <size>
+           <width>0</width>
+           <height>120</height>
+          </size>
+         </property>
+         <property name="maximumSize">
+          <size>
+           <width>16777215</width>
+           <height>120</height>
+          </size>
+         </property>
+         <property name="widgetResizable">
+          <bool>true</bool>
+         </property>
+         <property name="visible">
+          <bool>false</bool>
+         </property>
+         <widget class="QWidget" name="gallery_widget">
+          <layout class="QHBoxLayout" name="gallery_layout">
+           <property name="leftMargin">
+            <number>10</number>
+           </property>
+           <property name="topMargin">
+            <number>5</number>
+           </property>
+           <property name="rightMargin">
+            <number>10</number>
+           </property>
+           <property name="bottomMargin">
+            <number>5</number>
+           </property>
+          </layout>
+         </widget>
+        </widget>
+       </item>
       </layout>
      </widget>
     </item>
@@ -351,7 +396,7 @@
        <item>
         <widget class="QLabel" name="right_title">
          <property name="text">
-          <string>İstatistikler &amp; Log</string>
+          <string>ANALİZ MERKEZİ</string>
          </property>
         </widget>
        </item>
@@ -369,9 +414,34 @@
         </widget>
        </item>
        <item>
+        <widget class="QTableWidget" name="table_apples">
+         <property name="columnCount">
+          <number>3</number>
+         </property>
+         <column>
+          <property name="text">
+           <string>ID</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Kalite</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Boyut (mm)</string>
+          </property>
+         </column>
+        </widget>
+       </item>
+       <item>
         <widget class="QLabel" name="label_log_header">
          <property name="text">
           <string>İŞLEM GEÇMİŞİ</string>
+         </property>
+         <property name="visible">
+          <bool>false</bool>
          </property>
         </widget>
        </item>
@@ -379,6 +449,9 @@
         <widget class="QTextEdit" name="log_view">
          <property name="readOnly">
           <bool>true</bool>
+         </property>
+         <property name="visible">
+          <bool>false</bool>
          </property>
         </widget>
        </item>
@@ -401,6 +474,7 @@
      <string>Ayarlar</string>
     </property>
     <addaction name="actionKameraAyarlari"/>
+    <addaction name="actionSistemGunlugu"/>
    </widget>
    <addaction name="menuAyarlar"/>
   </widget>
@@ -408,6 +482,11 @@
   <action name="actionKameraAyarlari">
    <property name="text">
     <string>Kamera Ayarları</string>
+   </property>
+  </action>
+  <action name="actionSistemGunlugu">
+   <property name="text">
+    <string>Sistem Günlüğü</string>
    </property>
   </action>
  </widget>

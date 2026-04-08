@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
     QScrollArea, QVBoxLayout, QComboBox, QFrame, QStatusBar, QDialog, QTextEdit,
     QAction
 )
-from PyQt5.QtGui import QImage, QPixmap, QIcon, QPaintEvent
+from PyQt5.QtGui import QImage, QPixmap, QIcon, QPaintEvent, QColor
 from PyQt5.QtCore import Qt, QByteArray, QTimer, pyqtSignal, QThread, QSize
 from PyQt5 import uic
 from datetime import datetime
@@ -236,116 +236,56 @@ class MainWindow(QMainWindow):
         
         self.setAcceptDrops(True)
         
+        # Tasarım dışı, çalışma zamanı ikonları
+        self.icon_cam = QIcon.fromTheme("camera-video", QIcon())
+        self.icon_open = QIcon.fromTheme("document-open", QIcon())
+        
         self.init_ui()
-        print(f"Model yüklendi: {model_path} (Hızlandırıcı: {'Aktif' if use_gpu else 'Pasif'})")
+        
+        geom = self.settings_manager.get('window', 'geometry', '')
+        if geom:
+            try:
+                self.restoreGeometry(QByteArray.fromHex(geom.encode('utf-8')))
+            except Exception as e:
+                print(f"Geometri geri yükleme hatası: {e}")
+                
+        self.add_log(f"Sistem Başlatıldı: {model_path} (GPU: {'Aktif' if use_gpu else 'Pasif'})")
 
     def init_ui(self) -> None:
         """UI bileşenlerini yükler ve sinyal-slot bağlantılarını kurar."""
         ui_path = os.path.join(os.path.dirname(__file__), 'main_window.ui')
         uic.loadUi(ui_path, self)
         
-        # --- Giriş Ekranı Temizliği ---
-        # UI yüklendikten hemen sonra etiketi temizle
+        # --- UI Başlangıç Durumu ---
         self.label_ref_status.setText("Referanslar: 0 Seçildi")
+        self.statusBar().showMessage("Hazır")
         
-        self.status_bar = self.statusBar()
-        self.status_bar.showMessage("Hazır")
+        # Tablo Stilini Uygula (Designer'da tam yapılamayan kısımlar için)
+        self.table_apples.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table_apples.setEditTriggers(QTableWidget.NoEditTriggers)
         
-        geometry_hex = self.settings_manager.get('window', 'geometry', '')
-        if geometry_hex:
-            self.restoreGeometry(QByteArray.fromHex(geometry_hex.encode()))
-        
+        # Sinyal-Slot Bağlantıları (Designer'da isimlendirilen butonlar)
         self.btn_load.clicked.connect(self.open_image)
         self.btn_yolo.clicked.connect(self.run_yolo)
         self.btn_analyze.clicked.connect(self.run_analysis)
         self.btn_reset.clicked.connect(self.reset_analysis)
-        
-        # Sistem Günlüğü Menü Entegrasyonu
-        self.actionSistemGunlugu = self.menuAyarlar.addAction("Sistem Günlüğü")
-        self.actionSistemGunlugu.triggered.connect(self.show_log_dialog)
-        self.actionKameraAyarlari.triggered.connect(self.open_camera_settings)
-        
-        # Gelişmiş Rapor UI Kurulumu
-        # Maksimum görünürlük için konumlandırma ve stil verme
-        self.right_title.setText("ANALİZ MERKEZİ")
-        self.right_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #3498DB; margin-bottom: 10px;")
-        
-        self.label_log_header.setVisible(False)
-        self.log_view.setVisible(False)
-        
-        # Rapor etiketinin genişleyebildiğinden ve zengin metin kullanabildiğinden emin ol
-        self.label_stats_content.setWordWrap(True)
-        self.label_stats_content.setTextFormat(Qt.RichText)
-        self.label_stats_content.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-        
-        # Sağ Panele Elma Boyut Tablosu Ekle
-        self.table_apples = QTableWidget()
-        self.table_apples.setColumnCount(3)
-        self.table_apples.setHorizontalHeaderLabels(["ID", "Kalite", "Boyut (mm)"])
-        self.table_apples.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table_apples.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table_apples.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        self.table_apples.setStyleSheet("""
-            QTableWidget { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333; gridline-color: #444; }
-            QHeaderView::section { background-color: #2D2D2D; color: #3498DB; font-weight: bold; padding: 4px; border: 1px solid #333; }
-        """)
-        
-        self.right_layout.insertWidget(self.right_layout.indexOf(self.label_stats_content) + 1, self.table_apples)
-        
-        # Esneklik faktörlerini ayarla
-        self.right_layout.setStretchFactor(self.label_stats_content, 0)
-        self.right_layout.setStretchFactor(self.table_apples, 1)
-        self.right_layout.setContentsMargins(15, 25, 15, 15)
-        self.right_layout.setSpacing(20)
-        
-        self.btn_camera_control = QPushButton("Kamera Görüntü Ayarları")
-        self.btn_camera_control.setObjectName("btn_camera_control")
         self.btn_camera_control.clicked.connect(self.show_camera_control_dialog)
-        self.btn_camera_control.setVisible(False)
-        self.verticalLayout_scroll.insertWidget(self.verticalLayout_scroll.indexOf(self.btn_yolo), self.btn_camera_control)
         
-        self.gallery_scroll = QScrollArea()
-        self.gallery_scroll.setFixedHeight(120)
-        self.gallery_scroll.setWidgetResizable(True)
-        self.gallery_scroll.setStyleSheet("background-color: #1A1A1A; border: none; border-top: 1px solid #333333;")
-        
-        self.gallery_widget = QWidget()
-        self.gallery_layout = QHBoxLayout(self.gallery_widget)
-        self.gallery_layout.setContentsMargins(10, 5, 10, 5)
-        self.gallery_layout.setSpacing(10)
-        self.gallery_layout.addStretch() # Esneklik ekle
-        
-        self.gallery_scroll.setWidget(self.gallery_widget)
-        self.main_area_layout.addWidget(self.gallery_scroll)
-        self.gallery_scroll.setVisible(False) # Başlangıçta gizle
-        
+        # Radyo Butonları
         self.radio_source_file.toggled.connect(self.toggle_source_mode)
         self.radio_source_cam.toggled.connect(self.toggle_source_mode)
         
-        # btn_load'u Hibrit Yükleyiciye Dönüştür
-        from PyQt5.QtWidgets import QMenu
+        # Menü Aksiyonları (Designer'dan gelir)
+        self.actionSistemGunlugu.triggered.connect(self.show_log_dialog)
+        self.actionKameraAyarlari.triggered.connect(self.show_settings_dialog)
+        
+        # Buton Menüsü (Dosya/Klasör seçimi için)
         self.load_menu = QMenu(self)
-        action_files = self.load_menu.addAction("Dosya(ları) Ekle")
-        action_folder = self.load_menu.addAction("Klasör Ekle")
-        action_files.triggered.connect(self._open_files_dialog)
-        action_folder.triggered.connect(self._open_folder_dialog)
+        self.load_menu.addAction("Dosya(ları) Ekle", self._open_files_dialog)
+        self.load_menu.addAction("Klasör Ekle", self._open_folder_dialog)
         self.btn_load.setMenu(self.load_menu)
-        self.btn_load.setStyleSheet("QPushButton::menu-indicator { image: none; }") # Temiz, premium görünüm
         
-        from PyQt5.QtWidgets import QStyle
-        self.icon_open = self.style().standardIcon(QStyle.SP_DialogOpenButton)
-        self.icon_cam = self.style().standardIcon(QStyle.SP_DialogOkButton)
-        
-        self.btn_load.setIcon(self.icon_open)
-        self.btn_yolo.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
-        self.btn_analyze.setIcon(self.style().standardIcon(QStyle.SP_FileDialogContentsView))
-        self.btn_reset.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
-        
-        self.class_group = QButtonGroup(self)
-        self.class_group.addButton(self.radio_high, 0)
-        self.class_group.addButton(self.radio_mid, 1)
-        self.class_group.addButton(self.radio_low, 2)
-        
+        # Reset ile başlangıç halini ayarla
         self.reset_analysis()
 
     def toggle_source_mode(self, checked: bool = True) -> None:
@@ -407,14 +347,13 @@ class MainWindow(QMainWindow):
                 self.current_image_path = None
                 self.add_log("Dosya modu aktif.")
                 self.image_display.setText("Resim Seçmek İçin Butonu Kullanın")
-                self.image_display.setStyleSheet("border: 2px dashed #333333; background-color: #1E1E1E;")
         finally:
             self.group_source.setEnabled(True)
             self.btn_load.setEnabled(True)
             self._is_toggling_source = False
             self._camera_busy = False
 
-    def open_camera_settings(self) -> None:
+    def show_settings_dialog(self) -> None:
         """Donanım yapılandırması için modal ayarlar iletişim kutusunu açar."""
         dialog = SettingsDialog(self.settings_manager, self)
         if dialog.exec():
@@ -683,13 +622,13 @@ class MainWindow(QMainWindow):
     def _update_stats_ui(self, results: Dict[str, int]) -> None:
         """
         Kalite özet etiketlerini günceller.
-        
-        Args:
-            results (Dict[str, int]): Kalite sınıflarının adetleri ile eşleşmesi.
+        Stiller doğrudan .ui dosyasından (Designer) yönetilir.
         """
         self.label_high.setText(f"Yüksek Kalite: {results.get('Yüksek', 0)}")
         self.label_mid.setText(f"Orta Kalite: {results.get('Orta', 0)}")
         self.label_low.setText(f"Düşük Kalite: {results.get('Düşük', 0)}")
+        
+        # Ana istatistik panelini (HTML Raporu) de güncelle
         self.update_stats_ui()
 
     def on_table_click(self, row: int, column: int) -> None:
@@ -955,8 +894,8 @@ class MainWindow(QMainWindow):
             self.on_analysis_finished(idx, session_dets)
             return
             
-        # İşlenmemişleri bul: (Sınıfı belli değilse VEYA (Referans olup henüz ID/Boyut atanmamışsa))
-        unprocessed = [d for d in session_dets if d.get('quality') == 'unclassified' or (d.get('is_ref') and 'id' not in d)]
+        # İşlenmemişleri bul: (Sınıfı belli değilse VEYA (Referans olup henüz Boyut atanmamışsa))
+        unprocessed = [d for d in session_dets if d.get('quality') == 'unclassified' or (d.get('is_ref') and 'size_mm' not in d)]
         
         if not unprocessed:
             self.on_analysis_finished(idx, session_dets)
@@ -1026,10 +965,13 @@ class MainWindow(QMainWindow):
             item_size = QTableWidgetItem(f"{size_val:.1f}")
             item_size.setTextAlignment(Qt.AlignCenter)
             
-            # isteğe bağlı renklendirme
-            if q_val == 'Yüksek': item_q.setForeground(Qt.green)
-            elif q_val == 'Düşük': item_q.setForeground(Qt.red)
-            elif q_val == 'Orta': item_q.setForeground(Qt.cyan)
+            # Kaliteye göre renklendirme (Yüksek=Yeşil, Orta=Sarı, Düşük=Kırmızı)
+            if q_val == 'Yüksek': 
+                item_q.setForeground(QColor("#2ECC71"))
+            elif q_val == 'Orta': 
+                item_q.setForeground(QColor("#F1C40F"))
+            elif q_val == 'Düşük': 
+                item_q.setForeground(QColor("#E74C3C"))
             
             self.table_apples.setItem(row, 0, item_id)
             self.table_apples.setItem(row, 1, item_q)
@@ -1192,8 +1134,11 @@ class MainWindow(QMainWindow):
         """Uygulama çıkışında donanımı serbest bırakır ve durumu kaydeder."""
         if self.camera_worker: self.camera_worker.stop()
         self.camera_manager.close_camera()
-        geometry = self.saveGeometry().toHex().data().decode()
+        
+        geometry = self.saveGeometry().toHex().data().decode('ascii')
         self.settings_manager.set('window', 'geometry', geometry)
+        self.settings_manager.save()
+        
         super().closeEvent(event)
 
     def add_log(self, message: str) -> None:

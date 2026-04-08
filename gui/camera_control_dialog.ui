@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>CameraControlDialog</class>
+ <widget class="QDialog" name="CameraControlDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>450</width>
+    <height>630</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Kamera Görüntü Ayarları</string>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">
+    QDialog { background-color: #1e1e2e; color: #ffffff; }
+    QLabel { color: #b0b0b0; font-size: 13px; }
+    QGroupBox { border: 2px solid #313244; border-radius: 10px; margin-top: 15px; padding-top: 20px; color: #f5c2e7; font-weight: bold; }
+    QPushButton { background-color: #313244; color: white; border-radius: 8px; padding: 10px; font-weight: bold; border: none; }
+    QPushButton:hover { background-color: #45475a; }
+    QPushButton#btnOptimize { background-color: #a6e3a1; color: #11111b; }
+    QPushButton#btnOptimize:hover { background-color: #94e2d5; }
+    QSlider::handle:horizontal { background: #f5c2e7; border: 1px solid #f5c2e7; width: 18px; margin: -2px 0; border-radius: 9px; }
+   </string>
+  </property>
+  <layout class="QVBoxLayout" name="main_layout">
+   <property name="spacing">
+    <number>15</number>
+   </property>
+   <item>
+    <widget class="QPushButton" name="btnOptimize">
+     <property name="text">
+      <string>Otomatik Optimize Et</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="exp_group">
+     <property name="title">
+      <string>Pozlama (Exposure)</string>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_2">
+      <item>
+       <widget class="QLabel" name="lbl_exp">
+        <property name="text">
+         <string>Süre (ms):</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="horizontalLayout_exp">
+        <item>
+         <widget class="QSlider" name="slider_exp">
+          <property name="orientation">
+           <set>Qt::Horizontal</set>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QDoubleSpinBox" name="spin_exp">
+          <property name="suffix">
+           <string> us</string>
+          </property>
+          <property name="decimals">
+           <number>1</number>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="gain_group">
+     <property name="title">
+      <string>Kazanç (Gain)</string>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_3">
+      <item>
+       <widget class="QLabel" name="lbl_gain">
+        <property name="text">
+         <string>Değer (dB):</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="horizontalLayout_gain">
+        <item>
+         <widget class="QSlider" name="slider_gain">
+          <property name="orientation">
+           <set>Qt::Horizontal</set>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QDoubleSpinBox" name="spin_gain">
+          <property name="suffix">
+           <string> dB</string>
+          </property>
+          <property name="decimals">
+           <number>2</number>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="wb_group">
+     <property name="title">
+      <string>Renk Dengesi (White Balance)</string>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_4">
+      <item>
+       <widget class="QLabel" name="lbl_red">
+        <property name="text">
+         <string>Kırmızı Kanal:</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QSlider" name="slider_red">
+        <property name="maximum">
+         <number>400</number>
+        </property>
+        <property name="orientation">
+         <set>Qt::Horizontal</set>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="lbl_blue">
+        <property name="text">
+         <string>Mavi Kanal:</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QSlider" name="slider_blue">
+        <property name="maximum">
+         <number>400</number>
+        </property>
+        <property name="orientation">
+         <set>Qt::Horizontal</set>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="info_label">
+     <property name="text">
+      <string>Bilgi: Bu kamera modeli renk ayarlarını desteklemiyor (Siyah-Beyaz).</string>
+     </property>
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <spacer name="verticalSpacer">
+     <property name="orientation">
+      <set>Qt::Vertical</set>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>20</width>
+       <height>20</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+   <item>
+    <widget class="QPushButton" name="btnClose">
+     <property name="text">
+      <string>Kapat</string>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

@@ -8,6 +8,7 @@ açık olup olmadığı gibi konfigürasyon bilgilerini saklar, yükler ve uygul
 
 import os
 import yaml
+import copy
 from typing import Any, Optional, Dict
 
 class SettingsManager:
@@ -19,37 +20,46 @@ class SettingsManager:
     dosya kalıcılığını yönetir.
     """
     
-    # Tüm yapılandırma bölümleri için varsayılan değerler
-    DEFAULT_SETTINGS: Dict[str, Dict[str, Any]] = {
-        'window': {
-            'geometry': '',  # QByteArray'den gelen Hex dizisi (PyQt pencere durumu)
-        },
+    # Kullanıcı tarafından arayüzden değiştirilebilen ayarlar
+    DEFAULT_USER_SETTINGS: Dict[str, Dict[str, Any]] = {
         'paths': {
-            'last_dir': ''   # Dosya iletişim kutularında kullanılan son dizin
+            'last_dir': ''
         },
         'analysis': {
-            'ref_count_per_class': 3,
-            'mask_alpha': 0.4,
-            'model_path': 'models/best.pt',
             'use_gpu': False
         },
         'hardware': {
-            'camera_type': 'standard',  # Seçenekler: 'standard' (OpenCV) veya 'hikrobot'
+            'camera_type': 'standard',
             'sdk_path': '/opt/MVS' if os.name == 'posix' else r'C:\Program Files\MVS',
             'camera_serial': ''
+        },
+        'window': {
+            'geometry': '',
         }
     }
 
-    def __init__(self, filename: str = 'settings.yaml') -> None:
+    # Kod içine gömülü, dosya üzerinden değiştirilmeyen sabit ayarlar
+    SYSTEM_CONSTANTS: Dict[str, Dict[str, Any]] = {
+        'analysis': {
+            'model_path': 'models/best.pt',
+            'ref_count_per_class': 3,
+            'mask_alpha': 0.4,
+        }
+    }
+
+    def __init__(self, user_file: str = 'settings.yaml') -> None:
         """
         SettingsManager'ı başlatır.
         
         Args:
-            filename (str): Ayar dosyasının adı. Varsayılan: 'settings.yaml'.
+            user_file (str): Kullanıcı ayar dosyası.
         """
-        # Ayarları betik/çalıştırılabilir dosya ile aynı dizine kaydet
         base_path: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        self.filepath: str = os.path.join(base_path, filename)
+        self.user_filepath: str = os.path.join(base_path, user_file)
+        
+        # Geriye dönük uyumluluk için filepath değişkenini koru
+        self.filepath = self.user_filepath
+        
         self.settings: Dict[str, Any] = self.load()
 
     @property
@@ -59,78 +69,80 @@ class SettingsManager:
 
     def load(self) -> Dict[str, Any]:
         """
-        Ayar dosyasını YAML'dan yükler veya dosya yoksa varsayılanları döndürür.
-        
-        Dosya eksikse varsayılan değerlerle oluşturur. Dosyadaki değerler eksikse 
-        varsayılanlarla birleştirilir.
+        Ayar dosyasını YAML'dan yükler. Sistem sabitleri ve kullanıcı ayarlarını birleştirir.
         
         Returns:
-            Dict[str, Any]: Yüklenen ayarlar sözlüğü.
+            Dict[str, Any]: Birleştirilmiş ayarlar sözlüğü.
         """
-        if not os.path.exists(self.filepath):
-            # Dosya yoksa varsayılanları kaydet ve döndür
-            self.save(self.DEFAULT_SETTINGS)
-            return self.DEFAULT_SETTINGS.copy()
+        # 1. Kullanıcı ayarlarını yükle
+        user_settings = self._load_file(self.user_filepath, self.DEFAULT_USER_SETTINGS)
+        
+        # 2. Sistem sabitleri ile birleştir (Sistem sabitleri önceliklidir veya tabandır)
+        final_settings = copy.deepcopy(self.SYSTEM_CONSTANTS)
+        for section, content in user_settings.items():
+            if section in final_settings:
+                final_settings[section].update(content)
+            else:
+                final_settings[section] = content
+                
+        return final_settings
+
+    def _load_file(self, filepath: str, defaults: Dict[str, Any]) -> Dict[str, Any]:
+        """Belirtilen dosyayı yükler veya yoksa varsayılanları kaydeder."""
+        if not os.path.exists(filepath):
+            self._save_to_path(filepath, defaults)
+            return copy.deepcopy(defaults)
         
         try:
-            with open(self.filepath, 'r', encoding='utf-8') as f:
-                loaded: Optional[Dict[str, Any]] = yaml.safe_load(f)
-                # Tüm anahtarların mevcut olduğundan emin olmak için varsayılanlarla birleştir
-                final_settings: Dict[str, Any] = self.DEFAULT_SETTINGS.copy()
-                if loaded:
-                    # Her bölüm için yüzeysel birleştirme yap
-                    for key, value in loaded.items():
-                        if isinstance(value, dict) and key in final_settings:
-                           final_settings[key].update(value)
-                        else:
-                           final_settings[key] = value
-                return final_settings
+            with open(filepath, 'r', encoding='utf-8') as f:
+                loaded = yaml.safe_load(f) or {}
+                final = copy.deepcopy(defaults)
+                for key, value in loaded.items():
+                    if isinstance(value, dict) and key in final:
+                        final[key].update(value)
+                    else:
+                        final[key] = value
+                return final
         except Exception as e:
-            print(f"Ayarlar yüklenirken hata: {e}")
-            return self.DEFAULT_SETTINGS.copy()
+            print(f"Hata ({filepath} yüklenirken): {e}")
+            return copy.deepcopy(defaults)
 
     def save(self, settings_to_save: Optional[Dict[str, Any]] = None) -> None:
         """
-        Mevcut veya sağlanan ayarları YAML dosyasına kaydeder.
-        
-        Args:
-            settings_to_save (Dict[str, Any], opsiyonel): Kaydedilecek ayarlar sözlüğü. 
-                None ise self.settings kullanılır.
+        Ayarları settings.yaml dosyasına filtreleyerek kaydeder.
         """
-        if settings_to_save is None:
-            settings_to_save = self.settings
-            
+        source = settings_to_save if settings_to_save is not None else self.settings
+        
+        # Sadece kullanıcı tarafından değiştirilebilir ayarları (window dahil) filtrele ve kaydet
+        user_data = self._filter_settings(source, self.DEFAULT_USER_SETTINGS)
+        self._save_to_path(self.user_filepath, user_data)
+
+    def _filter_settings(self, source: Dict[str, Any], template: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        """Kaynak sözlüğü şablona göre filtreler."""
+        filtered = {}
+        for section, keys in template.items():
+            if section in source:
+                filtered[section] = {}
+                for key in keys:
+                    if key in source[section]:
+                        filtered[section][key] = source[section][key]
+        return filtered
+
+    def _save_to_path(self, filepath: str, data: Dict[str, Any]) -> None:
+        """Veriyi belirtilen dosyaya YAML olarak kaydeder."""
         try:
-            with open(self.filepath, 'w', encoding='utf-8') as f:
-                yaml.safe_dump(settings_to_save, f, default_flow_style=False, allow_unicode=True)
+            with open(filepath, 'w', encoding='utf-8') as f:
+                yaml.safe_dump(data, f, default_flow_style=False, allow_unicode=True)
         except Exception as e:
-            print(f"Ayarlar kaydedilirken hata: {e}")
+            print(f"Hata ({filepath} kaydedilirken): {e}")
 
     def get(self, section: str, key: str, default: Any = None) -> Any:
-        """
-        İç içe geçmiş bir ayarı getirmek için yardımcı metot.
-        
-        Args:
-            section (str): Üst seviye bölüm adı.
-            key (str): Bölüm içindeki anahtar.
-            default (Any, opsiyonel): Anahtar bulunamazsa döndürülecek değer.
-            
-        Returns:
-            Any: Yapılandırma değeri veya varsayılan.
-        """
+        """İç içe geçmiş bir ayarı getirmek için yardımcı metot."""
         return self.settings.get(section, {}).get(key, default)
 
     def set(self, section: str, key: str, value: Any) -> None:
-        """
-        İç içe geçmiş bir ayarı bellekte güncellemek için yardımcı metot.
-        
-        Not: Bu işlem otomatik olarak diske kaydetmez. Güncellemeden sonra save() çağrılmalıdır.
-        
-        Args:
-            section (str): Üst seviye bölüm adı.
-            key (str): Bölüm içindeki anahtar.
-            value (Any): Ayarlanacak yeni değer.
-        """
+        """İç içe geçmiş bir ayarı bellekte güncellemek için yardımcı metot."""
         if section not in self.settings:
             self.settings[section] = {}
         self.settings[section][key] = value
+
